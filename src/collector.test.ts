@@ -334,6 +334,24 @@ test('Git 项目按仓库 ID 分组，项目下保留各工作区的会话', () 
   assert.equal(projects.find((node) => node.name === 'other')?.children[0].children[0].id, 'session:other-main')
 })
 
+test('目录工作区不生成项目层，避免给 folder-workspace 套上仓库分组', () => {
+  const now = 2_500_000
+  const observation = buildObservation({
+    now, bots: [], chats: [], workers: [],
+    agents: [
+      agent({ orcaSessionId: 'folder-main', state: 'working', workspace: 'fuse-ws', worktreeId: 'folder:ws' }),
+    ],
+    worktrees: [
+      {
+        worktreeId: 'folder:ws', repoId: 'folder-workspace:abc', repo: 'affiliate-refactor',
+        workspaceKind: 'folder-workspace', displayName: 'fuse-ws', path: 'C:/project/java',
+      },
+    ],
+  })
+  assert.equal(observation.sessions[0].project, null)
+  assert.deepEqual(snapshotOf(observation, now).roots[0].children.map((node) => node.id), ['session:folder-main'])
+})
+
 test('finished workers with known lineage are reported with their real times and agent', () => {
   const observation = buildObservation({
     now: Date.parse('2026-12-22T06:00:00Z'),

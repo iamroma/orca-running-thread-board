@@ -495,7 +495,8 @@ export function buildObservation(input: ObservationInput): Observation {
     // 工作区列表暂不可用时，Git 工作区 ID 的 `repoId::path` 前缀仍可区分同名项目。
     const repoId = str(worktree?.repoId) ?? str(agent?.repoId)
       ?? (worktreeId?.includes('::') ? worktreeId.split('::', 1)[0] : null)
-    const project = repoId && repoName && worktree?.workspaceKind !== 'folder'
+    const folderWorkspace = worktree?.workspaceKind === 'folder' || worktree?.workspaceKind === 'folder-workspace'
+    const project = repoId && repoName && !folderWorkspace
       ? { id: repoId, name: repoName }
       : null
     const needItems = needsYouByChat.get(sessionId) ?? []
