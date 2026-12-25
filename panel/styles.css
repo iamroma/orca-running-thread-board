@@ -1,4 +1,6 @@
-/* Colours follow Orca's theme inside the plugin and fall back to a dark palette elsewhere. */
+/* The panel has its own light/dark switch (html[data-theme], light by default). While Orca uses the
+   same scheme its theme colours apply; otherwise data-own-palette swaps in a complete palette, as
+   Orca's dark variables would be unreadable in a light panel and the other way round. */
 :root {
   --rtb-bg: var(--orca-background, #060a13);
   --rtb-card: var(--orca-card, #0c1322);
@@ -6,61 +8,46 @@
   --rtb-fg: var(--orca-foreground, #e8eefb);
   --rtb-muted: var(--orca-muted-foreground, #8b9ab8);
   --rtb-muted-bg: var(--orca-muted, #121c31);
-  --rtb-secondary: var(--orca-secondary, #121c31);
   --rtb-accent: var(--orca-accent, #172033);
   --rtb-accent-fg: var(--orca-accent-foreground, #e8eefb);
-  --rtb-destructive: var(--orca-destructive, #ee4f68);
-  /* Row action buttons: view is affirmative (blue), close is dismissive (red).
-     Light theme uses deeper base hues; text mixes with foreground for contrast. */
-  --rtb-action-view: #3b82f6;
-  --rtb-action-close: #ef4444;
-  /* Hierarchy type colours: Bot = indigo/violet, Session = teal/cyan, Worker = rose/magenta.
-     Status pills keep their own blue/amber/slate/green semantics and stay distinct. */
+  /* Row colours: a strong amber band for "waiting for the user", a faint blue one for running. */
+  --rtb-run: #3b82f6;
+  --rtb-wait: #f59e0b;
+  --rtb-wait-text: #eab467;
+  /* Hierarchy type colours, used on icons only: Bot = indigo, Session = teal, Worker = magenta. */
   --rtb-type-bot: #5b4bd0;
   --rtb-type-session: #0d9488;
   --rtb-type-worker: #be3f8a;
   --rtb-type-pseudo: #64748b;
-  /* Dark-theme tinted row bands (light values live under html.light below). */
-  --rtb-row-wait: #eab467;
-  --rtb-hold: #8193df;
-  --rtb-row-hold: #7086c9;
-  --rtb-tint-base: 12%;
-  --rtb-tint-hover: 18%;
-  --rtb-tint-run: 23%;
-  --rtb-tint-run-hover: 30%;
-  --rtb-tint-done: 5.5%;
-  --rtb-tint-wait: 12%;
-  --rtb-tint-wait-hover: 18%;
-  --rtb-tint-hold: 8%;
-  --rtb-tint-hold-hover: 13%;
-  --rtb-rail-bot: color-mix(in srgb, var(--rtb-type-bot) 30%, transparent);
-  --rtb-rail-session: color-mix(in srgb, var(--rtb-type-session) 30%, transparent);
-  --rtb-rail-worker: color-mix(in srgb, var(--rtb-type-worker) 30%, transparent);
-  --rtb-rail-pseudo: color-mix(in srgb, var(--rtb-type-pseudo) 26%, transparent);
+  /* Secondary text on a tinted row needs a little more contrast than on the bare card. */
+  --rtb-muted-strong: color-mix(in srgb, var(--rtb-muted) 75%, var(--rtb-fg));
   --rtb-font: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif);
   --rtb-mono: var(--orca-font-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
   color-scheme: dark;
 }
-html.light {
+html[data-theme="light"] {
   color-scheme: light;
-  --rtb-action-view: #2563eb;
-  --rtb-action-close: #dc2626;
-  --rtb-row-wait: #b45309;
-  --rtb-hold: #5266b3;
-  --rtb-row-hold: #5b6fb8;
-  --rtb-tint-base: 6.2%;
-  --rtb-tint-hover: 10.5%;
-  --rtb-tint-run: 13%;
-  --rtb-tint-run-hover: 18%;
-  --rtb-tint-done: 2.8%;
-  --rtb-tint-wait: 6.5%;
-  --rtb-tint-wait-hover: 10.5%;
-  --rtb-tint-hold: 5.5%;
-  --rtb-tint-hold-hover: 9%;
-  --rtb-rail-bot: color-mix(in srgb, var(--rtb-type-bot) 26%, transparent);
-  --rtb-rail-session: color-mix(in srgb, var(--rtb-type-session) 28%, transparent);
-  --rtb-rail-worker: color-mix(in srgb, var(--rtb-type-worker) 28%, transparent);
-  --rtb-rail-pseudo: color-mix(in srgb, var(--rtb-type-pseudo) 24%, transparent);
+  --rtb-wait-text: #92400e;
+}
+html[data-theme="light"][data-own-palette] {
+  --rtb-bg: #ffffff;
+  --rtb-card: #ffffff;
+  --rtb-border: #e2e8f0;
+  --rtb-fg: #0f172a;
+  --rtb-muted: #64748b;
+  --rtb-muted-bg: #f1f5f9;
+  --rtb-accent: #e8eef5;
+  --rtb-accent-fg: #0f172a;
+}
+html[data-theme="dark"][data-own-palette] {
+  --rtb-bg: #060a13;
+  --rtb-card: #0c1322;
+  --rtb-border: #1d2a45;
+  --rtb-fg: #e8eefb;
+  --rtb-muted: #8b9ab8;
+  --rtb-muted-bg: #121c31;
+  --rtb-accent: #172033;
+  --rtb-accent-fg: #e8eefb;
 }
 
 html, body {
@@ -78,6 +65,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 [hidden] { display: none !important; }
+/* Until the saved theme is known, show nothing rather than flash the wrong one. */
+html:not([data-theme]), html:not([data-theme]) body { background: transparent; }
+html:not([data-theme]) body { visibility: hidden; }
 
 #app { height: 100%; min-height: 0; }
 
@@ -120,17 +110,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 .p-spacer { flex: 1 1 auto; }
-.p-wait-chip {
-  font-size: 11px;
-  font-weight: 650;
-  line-height: 1.35;
-  white-space: nowrap;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, #f59e0b 58%, transparent);
-  background: color-mix(in srgb, #f59e0b 24%, transparent);
-  color: color-mix(in srgb, #b45309 88%, var(--rtb-fg));
-}
 .p-iconbtn {
   flex: 0 0 24px;
   width: 24px;
@@ -160,21 +139,51 @@ body {
 }
 .p-iconbtn:focus-visible { outline: 1px solid color-mix(in srgb, #3b82f6 70%, transparent); outline-offset: 1px; }
 .p-iconbtn svg { width: 16px; height: 16px; display: block; }
-.p-legend {
+.p-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.tile {
+  --tile-c: #94a3b8;
+  min-width: 0;
+  padding: 5px 2px;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: center;
-  gap: 5px 11px;
-  font-size: 10.5px;
-  color: var(--rtb-muted);
+  border: 1px solid var(--rtb-border);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--rtb-fg) 3%, transparent);
+  color: var(--rtb-fg);
+  font: inherit;
+  line-height: 1.3;
+  cursor: pointer;
 }
-.lg { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.lg i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
-.lg .d-run { background: #3b82f6; }
-.lg .d-hold { background: var(--rtb-hold); }
-.lg .d-wait { background: #f59e0b; }
-.lg .d-queue { background: #94a3b8; }
-.lg .d-done { background: #22c55e; }
+.tile.t-working { --tile-c: var(--rtb-run); }
+.tile.t-waiting { --tile-c: var(--rtb-wait); }
+.tile.t-waiting_external { --tile-c: var(--rtb-muted); }
+.tile.t-done:not(.is-active) .tile-num { color: var(--rtb-muted); }
+.tile:disabled { cursor: default; color: var(--rtb-muted); }
+.tile:not(:disabled):hover { background: color-mix(in srgb, var(--tile-c) 14%, transparent); }
+/* Fill and border mean "selected" only; tasks waiting for the user just colour the text. */
+.tile.t-waiting.has-value .tile-num, .tile.t-waiting.has-value .tile-sub { color: var(--rtb-wait-text); }
+.tile.is-active, .tile.is-active:not(:disabled):hover {
+  border-color: var(--tile-c);
+  background: color-mix(in srgb, var(--tile-c) 26%, transparent);
+  box-shadow: inset 0 0 0 1px var(--tile-c);
+}
+.tile:focus-visible { outline: 1px solid color-mix(in srgb, #3b82f6 70%, transparent); outline-offset: 1px; }
+.tile-num { display: inline-flex; align-items: center; gap: 4px; font-size: 16px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.tile-label { font-size: 10.5px; white-space: nowrap; }
+.tile-num i { flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--tile-c); }
+.tile.t-waiting_external .tile-num i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--tile-c); }
+.tile:disabled .tile-num i { opacity: .5; }
+.tile-sub {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.p-today { font-size: 10.5px; color: var(--rtb-muted); font-variant-numeric: tabular-nums; }
+.p-today span { white-space: nowrap; }
 
 .p-warn {
   flex: 0 0 auto;
@@ -204,10 +213,6 @@ body {
 }
 
 .node { min-width: 0; }
-.node.kind-bot { --type-c: var(--rtb-type-bot); }
-.node.kind-session { --type-c: var(--rtb-type-session); }
-.node.kind-worker { --type-c: var(--rtb-type-worker); }
-.node.kind-pseudo { --type-c: var(--rtb-type-pseudo); }
 .row {
   display: flex;
   align-items: flex-start;
@@ -216,40 +221,20 @@ body {
   border-radius: 8px;
   position: relative;
   min-width: 0;
-  background: color-mix(in srgb, var(--type-c, var(--rtb-border)) var(--rtb-tint-base), transparent);
   transition: background .12s ease;
 }
-.node > .row:hover {
-  background: color-mix(in srgb, var(--type-c, var(--rtb-fg)) var(--rtb-tint-hover), transparent);
-}
-/* Running rows deepen the type tint (session teal, worker rose, bot indigo) so live
-   work stands out from queued rows. Waiting rows override the type tint with the
-   amber band; external waiting keeps a calm blue-gray hold tint; finished rows keep
-   only a faint tint. */
-.node > .row.is-run {
-  background: color-mix(in srgb, var(--type-c, var(--rtb-border)) var(--rtb-tint-run), transparent);
-}
-.node > .row.is-run:hover {
-  background: color-mix(in srgb, var(--type-c, var(--rtb-fg)) var(--rtb-tint-run-hover), transparent);
-}
+/* Running tasks get about half the tint of the amber band and no side bar, so a task waiting for
+   the user still stands out. Bot and workspace rows keep a neutral surface whatever their status:
+   it separates the groups, and one running task must not turn the whole group blue. */
+.node.kind-bot > .row, .node.kind-pseudo > .row { background: color-mix(in srgb, var(--rtb-fg) 5%, transparent); }
+.node > .row:hover { background: color-mix(in srgb, var(--rtb-fg) 8%, transparent); }
+.node.kind-session > .row.is-run, .node.kind-worker > .row.is-run { background: color-mix(in srgb, var(--rtb-run) 7%, transparent); }
+.node.kind-session > .row.is-run:hover, .node.kind-worker > .row.is-run:hover { background: color-mix(in srgb, var(--rtb-run) 12%, transparent); }
 .node > .row.is-wait {
-  background: color-mix(in srgb, var(--rtb-row-wait) var(--rtb-tint-wait), transparent);
+  background: color-mix(in srgb, var(--rtb-wait) 13%, transparent);
+  box-shadow: inset 2px 0 0 var(--rtb-wait);
 }
-.node > .row.is-wait:hover {
-  background: color-mix(in srgb, var(--rtb-row-wait) var(--rtb-tint-wait-hover), transparent);
-}
-.node > .row.is-hold {
-  background: color-mix(in srgb, var(--rtb-row-hold) var(--rtb-tint-hold), transparent);
-}
-.node > .row.is-hold:hover {
-  background: color-mix(in srgb, var(--rtb-row-hold) var(--rtb-tint-hold-hover), transparent);
-}
-.node > .row.is-done {
-  background: color-mix(in srgb, var(--type-c, var(--rtb-muted)) var(--rtb-tint-done), transparent);
-}
-.node > .row.is-done:hover {
-  background: color-mix(in srgb, var(--type-c, var(--rtb-muted)) var(--rtb-tint-hover), transparent);
-}
+.node > .row.is-wait:hover { background: color-mix(in srgb, var(--rtb-wait) 19%, transparent); }
 .row.flash { animation: rowflash .95s ease-out; }
 @keyframes rowflash {
   0% { box-shadow: inset 0 0 0 999px color-mix(in srgb, #3b82f6 24%, transparent); }
@@ -341,34 +326,29 @@ body {
 .node.is-done-node > .row .name {
   color: color-mix(in srgb, var(--rtb-fg) 62%, var(--rtb-muted));
 }
-.kind-tag { font-weight: 550; color: var(--rtb-muted); }
-.kind-tag.tag-bot { color: color-mix(in srgb, var(--rtb-type-bot) 58%, var(--rtb-muted)); }
-.kind-tag.tag-session { color: color-mix(in srgb, var(--rtb-type-session) 58%, var(--rtb-muted)); }
-.kind-tag.tag-worker { color: color-mix(in srgb, var(--rtb-type-worker) 58%, var(--rtb-muted)); }
-.kind-tag.tag-pseudo { color: color-mix(in srgb, var(--rtb-type-pseudo) 70%, var(--rtb-muted)); }
-.node.is-done-node > .row .kind-tag { color: var(--rtb-muted); }
+.kind-tag { font-weight: 550; }
 .sub {
   font-size: 10.5px;
   line-height: 1.42;
   color: var(--rtb-muted);
   overflow-wrap: anywhere;
 }
-.node.kind-bot > .row .sub { color: color-mix(in srgb, var(--rtb-muted) 88%, var(--rtb-fg)); }
+.node.kind-bot > .row .sub, .node.kind-pseudo > .row .sub,
+.row.is-run .sub, .row.is-run .time, .row.is-wait .sub, .row.is-wait .time { color: var(--rtb-muted-strong); }
 .agent-model {
   font-weight: 650;
   color: color-mix(in srgb, var(--rtb-fg) 82%, var(--rtb-muted));
 }
-.node.is-done-node > .row .sub { opacity: .86; }
 .node.is-done-node > .row .agent-model {
   color: color-mix(in srgb, var(--rtb-fg) 74%, var(--rtb-muted));
 }
 .wait-note {
-  color: color-mix(in srgb, #d97706 78%, var(--rtb-fg));
+  color: var(--rtb-wait-text);
   font-weight: 500;
   overflow-wrap: anywhere;
 }
 .wait-note.wait-hold {
-  color: color-mix(in srgb, var(--rtb-hold) 78%, var(--rtb-fg));
+  color: inherit;
 }
 .wait-item-link {
   display: inline;
@@ -409,38 +389,29 @@ body {
   font-size: 10px;
   line-height: 1.35;
   font-weight: 500;
-  padding: 1px 6px;
+  padding: 1px 0;
   border-radius: 999px;
   white-space: nowrap;
-  background: color-mix(in srgb, var(--rtb-muted-bg) 82%, transparent);
   color: var(--rtb-muted);
 }
-.pill i { width: 5px; height: 5px; border-radius: 50%; display: inline-block; }
-.pill.run {
-  background: color-mix(in srgb, #3b82f6 12%, transparent);
-  color: color-mix(in srgb, #3b82f6 74%, var(--rtb-fg));
+/* Finished and queued share the quiet dot, external waiting a hollow one; the label tells them apart. */
+.pill i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  display: inline-block;
+  background: color-mix(in srgb, var(--rtb-muted) 60%, transparent);
 }
-.pill.run i { background: #3b82f6; animation: pulse 1.8s ease-in-out infinite; }
-.pill.hold {
-  background: color-mix(in srgb, var(--rtb-hold) 16%, transparent);
-  color: color-mix(in srgb, var(--rtb-hold) 82%, var(--rtb-fg));
-}
-.pill.hold i { background: var(--rtb-hold); }
+.pill.run { color: color-mix(in srgb, var(--rtb-run) 60%, var(--rtb-fg)); }
+.pill.run i { background: var(--rtb-run); animation: pulse 1.8s ease-in-out infinite; }
+.pill.hold i { width: 6px; height: 6px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--rtb-muted); }
 .pill.wait {
-  background: color-mix(in srgb, #f59e0b 16%, transparent);
-  color: color-mix(in srgb, #d97706 78%, var(--rtb-fg));
+  padding: 1px 6px;
+  font-weight: 650;
+  background: color-mix(in srgb, var(--rtb-wait) 18%, transparent);
+  color: var(--rtb-wait-text);
 }
-.pill.wait i { background: #f59e0b; }
-.pill.queue {
-  background: color-mix(in srgb, #94a3b8 16%, transparent);
-  color: color-mix(in srgb, #64748b 82%, var(--rtb-fg));
-}
-.pill.queue i { background: #94a3b8; }
-.pill.done {
-  background: color-mix(in srgb, var(--rtb-muted-bg) 72%, transparent);
-  color: var(--rtb-muted);
-}
-.pill.done i { background: #22c55e; }
+.pill.wait i { background: var(--rtb-wait); }
 @keyframes pulse {
   0%, 100% { opacity: 1; box-shadow: 0 0 0 0 color-mix(in srgb, #3b82f6 35%, transparent); }
   50% { opacity: .65; box-shadow: 0 0 0 3px transparent; }
@@ -453,6 +424,7 @@ body {
   letter-spacing: -.02em;
   white-space: nowrap;
 }
+.time.t-wait, .time.t-done { font-family: inherit; letter-spacing: 0; }
 
 .actions { display: flex; align-items: center; gap: 4px; }
 .btn {
@@ -464,36 +436,23 @@ body {
   border-radius: 5px;
   border: 1px solid var(--rtb-border);
   background: transparent;
-  color: var(--rtb-muted);
+  color: color-mix(in srgb, var(--rtb-fg) 70%, var(--rtb-muted));
   cursor: pointer;
   white-space: nowrap;
   transition: background .12s ease, color .12s ease, border-color .12s ease;
 }
 .btn:focus-visible { outline: 1px solid color-mix(in srgb, var(--rtb-fg) 60%, transparent); outline-offset: 1px; }
-.btn-view {
-  border-color: color-mix(in srgb, var(--rtb-action-view) 48%, transparent);
-  background: color-mix(in srgb, var(--rtb-action-view) 15%, transparent);
-  color: color-mix(in srgb, var(--rtb-action-view) 78%, var(--rtb-fg));
+.btn:hover, .btn:focus-visible {
+  border-color: var(--rtb-muted);
+  background: color-mix(in srgb, var(--rtb-fg) 8%, transparent);
+  color: var(--rtb-fg);
 }
-.btn-view:hover, .btn-view:focus-visible {
-  border-color: color-mix(in srgb, var(--rtb-action-view) 70%, transparent);
-  background: color-mix(in srgb, var(--rtb-action-view) 26%, transparent);
-  color: color-mix(in srgb, var(--rtb-action-view) 72%, var(--rtb-fg));
-  outline: none;
-}
-.btn-view:focus-visible { outline: 1px solid color-mix(in srgb, var(--rtb-action-view) 70%, transparent); outline-offset: 1px; }
-.btn-close {
-  border-color: color-mix(in srgb, var(--rtb-action-close) 46%, transparent);
-  background: color-mix(in srgb, var(--rtb-action-close) 13%, transparent);
-  color: color-mix(in srgb, var(--rtb-action-close) 76%, var(--rtb-fg));
-}
+/* Closing only hides a row, so it turns red on hover rather than looking dangerous all the time. */
 .btn-close:hover, .btn-close:focus-visible {
-  border-color: color-mix(in srgb, var(--rtb-action-close) 70%, transparent);
-  background: color-mix(in srgb, var(--rtb-action-close) 24%, transparent);
-  color: color-mix(in srgb, var(--rtb-action-close) 70%, var(--rtb-fg));
-  outline: none;
+  border-color: color-mix(in srgb, #ef4444 60%, transparent);
+  background: color-mix(in srgb, #ef4444 14%, transparent);
+  color: color-mix(in srgb, #ef4444 60%, var(--rtb-fg));
 }
-.btn-close:focus-visible { outline: 1px solid color-mix(in srgb, var(--rtb-action-close) 70%, transparent); outline-offset: 1px; }
 .row:not(.is-done) .actions { opacity: 0; transition: opacity .12s ease; }
 .row:not(.is-done):hover .actions,
 .row:not(.is-done):focus-within .actions { opacity: 1; }
@@ -509,10 +468,6 @@ body {
   padding-top: 2px;
   padding-bottom: 2px;
 }
-.node.kind-bot > .children { border-left-color: var(--rtb-rail-bot); }
-.node.kind-session > .children { border-left-color: var(--rtb-rail-session); }
-.node.kind-worker > .children { border-left-color: var(--rtb-rail-worker); }
-.node.kind-pseudo > .children { border-left-color: var(--rtb-rail-pseudo); }
 .node.is-collapsed > .children { display: none; }
 
 .p-foot {

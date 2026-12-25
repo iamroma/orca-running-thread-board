@@ -7,6 +7,7 @@ import type {
   BoardViewNode,
   NodeKind,
   NodeStatus,
+  TodayStats,
   WaitItemTarget,
 } from './protocol.ts'
 import type { Observation, ObservedSession, ObservedWorker } from './collector.ts'
@@ -469,6 +470,39 @@ export function dismissNode(board: Board, dismissals: Dismissals, id: string, no
   return { dismissals: next, hidden, message: '已从看板隐藏（不影响 Orca 真实任务）' }
 }
 
+function median(values: number[]): number | null {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2)
+}
+
+/** When a finished node ended. A later session turn this process never saw running only shows up as
+ *  newer activity, so a session uses whichever is later. */
+function endedAt(node: BoardNode): number | null {
+  if (node.kind !== 'session') return node.finishedAt
+  return positive(Math.max(node.finishedAt ?? 0, node.activityAt ?? 0))
+}
+
+/** Reads the whole board, not the visible part, so closing a finished task never lowers the counts. */
+function finishedToday(board: Board, now: number): TodayStats {
+  const midnight = new Date(now).setHours(0, 0, 0, 0)
+  const durations: number[] = []
+  let workers = 0
+  let sessions = 0
+  for (const node of Object.values(board.nodes)) {
+    if (node.status !== 'done') continue
+    if ((endedAt(node) ?? 0) < midnight) continue
+    if (node.kind === 'session') sessions += 1
+    else if (node.kind === 'worker') {
+      workers += 1
+      // Without a real finish time the collector falls back to the start, which reads as 0 seconds.
+      if (node.durationSec) durations.push(node.durationSec)
+    }
+  }
+  return { workers, sessions, workerMedianSec: median(durations), partial: !board.complete }
+}
+
 export function buildSnapshot(board: Board, dismissals: Dismissals, now: number): BoardSnapshot {
   const childrenMap = childrenOf(board)
   const visibleChildren = (id: string): BoardNode[] => (childrenMap.get(id) ?? [])
@@ -490,6 +524,7 @@ export function buildSnapshot(board: Board, dismissals: Dismissals, now: number)
       createdAt: node.createdAt,
       startedAt: showTimer ? node.startedAt : null,
       durationSec: isDone ? node.durationSec : null,
+      finishedAt: isDone ? endedAt(node) : null,
       canView: node.kind !== 'pseudo',
       canDismiss: node.kind !== 'pseudo',
       // 最后一个会话被关闭后，空的工作区分组随之从快照移除。
@@ -512,7 +547,10 @@ export function buildSnapshot(board: Board, dismissals: Dismissals, now: number)
     .map(toView)
     .filter((node) => node.children.length > 0)
 
-  const stats: BoardStats = { liveSessions: 0, runningWorkers: 0, queuedWorkers: 0, waiting: 0, waitingExternal: 0 }
+  const stats: BoardStats = {
+    liveSessions: 0, runningWorkers: 0, queuedWorkers: 0, waiting: 0, waitingExternal: 0,
+    today: finishedToday(board, now),
+  }
   const walk = (node: BoardViewNode): void => {
     if (node.kind === 'session' && node.status !== 'done') stats.liveSessions += 1
     if (node.kind === 'worker') {

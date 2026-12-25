@@ -227,10 +227,10 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
       if (lastError !== message) log(`刷新看板数据失败：${message}`)
       lastError = message
       lastCollectAt = at
-      const snapshot = lastGoodSnapshot ?? buildSnapshot(board, closed.entries, at)
-      const warnings = [`刷新失败，显示上次数据：${message}`]
-      lastWarnings = warnings
-      return { ok: false, error: message, snapshot, warnings }
+      const snapshot = lastGoodSnapshot ?? { ...buildSnapshot(board, closed.entries, at), generatedAt: 0 }
+      // The panel words the failure itself, from `error` and the age of the snapshot.
+      lastWarnings = storageWarnings()
+      return { ok: false, error: message, snapshot, ...(lastWarnings.length > 0 ? { warnings: lastWarnings } : {}) }
     }
   }
 
@@ -457,7 +457,9 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     closed = { ...closed, entries: result.dismissals }
     needsSave = true
     await saveClosed()
-    const snapshot = buildSnapshot(board, closed.entries, at)
+    // Closing re-filters the board but reads nothing new, so the data keeps its age.
+    const generatedAt = lastGoodSnapshot?.generatedAt ?? 0
+    const snapshot = { ...buildSnapshot(board, closed.entries, at), generatedAt }
     lastGoodSnapshot = snapshot
     return {
       ok: true,
