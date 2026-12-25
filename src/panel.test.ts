@@ -71,6 +71,67 @@ test('工作区只计入真实会话及各层 Worker，并转义路径', () => {
   assert.ok(summary.includes('title="/qa/&lt;case&gt;&amp;"'))
 })
 
+test('Bot 也显示运行中 / 等待中 / 等你处理汇总，零值也保留', () => {
+  const { context } = loadPanel()
+  const result = vm.runInContext(`(() => {
+    const bot = {
+      id: 'bot:active', kind: 'bot', name: '活跃 Bot', status: 'working',
+      canView: true, canDismiss: true, children: [
+        { kind: 'session', status: 'working', children: [{ kind: 'worker', status: 'working' }] },
+        { kind: 'session', status: 'waiting_external' },
+        { kind: 'session', status: 'waiting' },
+        { kind: 'session', status: 'done' },
+      ],
+    }
+    const idle = {
+      id: 'bot:idle', kind: 'bot', name: '空闲 Bot', status: 'done',
+      canView: true, canDismiss: true, children: [{ kind: 'session', status: 'done' }],
+    }
+    return { bot: subHtml(bot), idle: subHtml(idle), row: nodeHtml(bot) }
+  })()`, context)
+  assert.ok((result.bot as string).includes('tag-bot') && (result.bot as string).includes('3 个会话在跑'))
+  assert.ok((result.bot as string).includes('运行中 2 · 等待中 1 · 等你处理 1'))
+  assert.ok((result.idle as string).includes('运行中 0 · 等待中 0 · 等你处理 0'))
+  assert.ok(!(result.idle as string).includes('全部会话已完成'), '已完成 Bot 不再显示 Bot · 全部会话已完成')
+  assert.ok((result.row as string).includes('data-action="view"') && (result.row as string).includes('data-action="close"'))
+})
+
+test('面板首次加载默认全部折叠，点击全部展开按钮才展开', () => {
+  const { context } = loadPanel()
+  const result = JSON.parse(JSON.stringify(vm.runInContext(`(() => {
+    applySnapshot({
+      generatedAt: 1,
+      stats: { liveSessions: 2, runningWorkers: 1, queuedWorkers: 0, waiting: 0, waitingExternal: 0 },
+      roots: [
+        {
+          id: 'bot:bot-a', kind: 'bot', name: 'Bot A', status: 'working', canView: true, canDismiss: true,
+          children: [{
+            id: 'session:s1', kind: 'session', name: 'S1', status: 'working', canView: true, canDismiss: true,
+            children: [{ id: 'worker:w1', kind: 'worker', name: 'W1', status: 'working', canView: true, canDismiss: true, children: [] }],
+          }],
+        },
+        {
+          id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）', status: 'working', canView: false, canDismiss: false,
+          children: [{
+            id: 'pseudo:workspace:id:ws1', kind: 'pseudo', name: 'ws1', status: 'working', canView: false, canDismiss: false,
+            children: [{ id: 'session:s2', kind: 'session', name: 'S2', status: 'working', canView: true, canDismiss: true, children: [] }],
+          }],
+        },
+      ],
+    })
+    const collapsed = [...state.collapsed].sort()
+    const head = headEl.innerHTML
+    toggleAll()
+    const afterExpand = [...state.collapsed]
+    const headExpanded = headEl.innerHTML
+    return { collapsed, head, afterExpand, headExpanded }
+  })()`, context)))
+  assert.deepEqual(result.collapsed, ['bot:bot-a', 'pseudo:workspace:id:ws1', 'pseudo:workspaces', 'session:s1'])
+  assert.ok((result.head as string).includes('title="全部展开"'))
+  assert.deepEqual(result.afterExpand, [])
+  assert.ok((result.headExpanded as string).includes('title="全部折叠"'))
+})
+
 test('panel renders a close button for every dismissible status and keeps pseudo non-dismissible', () => {
   const { context } = loadPanel()
   const result = vm.runInContext(`(() => {

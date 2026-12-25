@@ -110,6 +110,11 @@ function compareNodes(a: BoardNode, b: BoardNode): number {
   return a.createdAt - b.createdAt || a.id.localeCompare(b.id)
 }
 
+function compareRoots(a: BoardNode, b: BoardNode): number {
+  const pseudoRank = (node: BoardNode): number => (node.kind === 'pseudo' ? 0 : 1)
+  return pseudoRank(a) - pseudoRank(b) || compareNodes(a, b)
+}
+
 function childrenOf(board: Board): Map<string, BoardNode[]> {
   const map = new Map<string, BoardNode[]>()
   for (const node of Object.values(board.nodes)) {
@@ -503,7 +508,7 @@ export function buildSnapshot(board: Board, dismissals: Dismissals, now: number)
     .filter((node) => (node.kind === 'bot' || node.kind === 'pseudo')
       && !node.parentId
       && !dismissals[node.id])
-    .sort(compareNodes)
+    .sort(compareRoots)
     .map(toView)
     .filter((node) => node.children.length > 0)
 

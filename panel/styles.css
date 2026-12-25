@@ -103,7 +103,7 @@ body {
   flex-direction: column;
   gap: 7px;
 }
-.p-title-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.p-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .p-activity {
   color: color-mix(in srgb, #3b82f6 78%, var(--rtb-fg));
   display: inline-flex;
@@ -121,38 +121,45 @@ body {
 }
 .p-spacer { flex: 1 1 auto; }
 .p-wait-chip {
-  font-size: 10px;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.35;
   white-space: nowrap;
-  padding: 2px 6px;
+  padding: 3px 9px;
   border-radius: 999px;
-  background: color-mix(in srgb, #f59e0b 16%, transparent);
-  color: color-mix(in srgb, #d97706 78%, var(--rtb-fg));
+  border: 1px solid color-mix(in srgb, #f59e0b 58%, transparent);
+  background: color-mix(in srgb, #f59e0b 24%, transparent);
+  color: color-mix(in srgb, #b45309 88%, var(--rtb-fg));
 }
 .p-iconbtn {
-  flex: 0 0 20px;
-  width: 20px;
-  height: 20px;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   display: grid;
   place-items: center;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--rtb-muted);
+  border: 1px solid color-mix(in srgb, var(--rtb-fg) 16%, var(--rtb-border));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--rtb-fg) 5%, var(--rtb-muted-bg));
+  color: var(--rtb-fg);
   cursor: pointer;
 }
-.p-iconbtn:hover { background: var(--rtb-accent); color: var(--rtb-accent-fg); }
+.p-iconbtn:hover {
+  background: var(--rtb-accent);
+  color: var(--rtb-accent-fg);
+  border-color: color-mix(in srgb, var(--rtb-fg) 24%, var(--rtb-border));
+}
 .p-iconbtn.is-active {
-  background: color-mix(in srgb, #3b82f6 15%, transparent);
-  color: color-mix(in srgb, #3b82f6 72%, var(--rtb-fg));
+  border-color: color-mix(in srgb, #3b82f6 62%, transparent);
+  background: color-mix(in srgb, #3b82f6 24%, transparent);
+  color: color-mix(in srgb, #3b82f6 82%, var(--rtb-fg));
 }
 .p-iconbtn.is-active:hover {
-  background: color-mix(in srgb, #3b82f6 24%, transparent);
-  color: color-mix(in srgb, #3b82f6 78%, var(--rtb-fg));
+  background: color-mix(in srgb, #3b82f6 34%, transparent);
+  color: color-mix(in srgb, #3b82f6 88%, var(--rtb-fg));
 }
 .p-iconbtn:focus-visible { outline: 1px solid color-mix(in srgb, #3b82f6 70%, transparent); outline-offset: 1px; }
-.p-iconbtn svg { width: 14px; height: 14px; display: block; }
+.p-iconbtn svg { width: 16px; height: 16px; display: block; }
 .p-legend {
   display: flex;
   flex-wrap: wrap;

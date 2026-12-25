@@ -333,7 +333,7 @@ test('sessions and workers order by real createdAt regardless of status, old fir
   assert.deepEqual(mustFind(snapshot, 'worker:w3').children.map((node) => node.id), ['worker:n1', 'worker:n2'])
 })
 
-test('roots order by earliest descendant and stay stable across status changes and closing', () => {
+test('直接工作区固定置顶，Bot 之间按最早后代排序且保持稳定', () => {
   const sim = simulate()
   const sessions = (status: 'working' | 'done') => makeObservation({
     sessions: [
@@ -343,14 +343,14 @@ test('roots order by earliest descendant and stay stable across status changes a
       observedSession('direct', { botId: null, botName: null, createdAt: T0 - 4_000, status, activityAt: T0 }),
     ],
   })
-  const order = ['bot:bot-dev', 'pseudo:workspaces', 'bot:bot-qa']
+  const order = ['pseudo:workspaces', 'bot:bot-dev', 'bot:bot-qa']
   assert.deepEqual(sim.refresh(sessions('working'), T0).roots.map((root) => root.id), order)
   assert.deepEqual(sim.refresh(sessions('done'), T0 + 1_000).roots.map((root) => root.id), order)
   // Closing the oldest task keeps its Bot anchored where it was.
   const snapshot = sim.close('session:dev-old', T0 + 2_000)
   assert.deepEqual(snapshot.roots.map((root) => root.id), order)
-  assert.equal(snapshot.roots[0].createdAt, T0 - 5_000)
-  assert.deepEqual(snapshot.roots[0].children.map((node) => node.id), ['session:dev-new'])
+  assert.equal(snapshot.roots[1].createdAt, T0 - 5_000)
+  assert.deepEqual(snapshot.roots[1].children.map((node) => node.id), ['session:dev-new'])
   assert.deepEqual(sim.refresh(sessions('done'), T0 + 3_000).roots.map((root) => root.id), order)
 })
 

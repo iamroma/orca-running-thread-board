@@ -23,7 +23,7 @@ const state = {
   snapshot: emptySnapshot(),
   snapshotKey: '',
   warnings: [],
-  collapsed: new Set(['pseudo:workspaces']),
+  collapsed: new Set(),
   collapsedBeforeFilter: null,
   filterActive: false,
   flash: null,
@@ -163,6 +163,16 @@ function anyExpanded(roots) {
   return found
 }
 
+function allBranchIds(roots) {
+  const ids = new Set()
+  for (const root of roots || []) {
+    walk(root, (node) => {
+      if (node.children && node.children.length) ids.add(node.id)
+    })
+  }
+  return ids
+}
+
 function pill(status) {
   if (status === 'working') return '<span class="pill run"><i></i>运行中</span>'
   if (status === 'waiting_external') return '<span class="pill hold"><i></i>等待中</span>'
@@ -201,10 +211,15 @@ function waitNoteInnerHtml(node) {
   return escapedText.slice(0, index) + button + escapedText.slice(index + escapedLabel.length)
 }
 
+function groupSummary(counts) {
+  return `运行中 ${counts.working} · 等待中 ${counts.waitingExternal} · 等你处理 ${counts.waiting}`
+}
+
 function subHtml(node) {
   if (node.kind === 'bot') {
     const s = count(node)
-    return `${kindTag('bot', 'Bot')} · ${s.liveSessions > 0 ? `${s.liveSessions} 个会话在跑` : '全部会话已完成'}`
+    const status = s.liveSessions > 0 ? `<div>${kindTag('bot', 'Bot')} · ${s.liveSessions} 个会话在跑</div>` : ''
+    return `${status}<div class="workspace-summary">${groupSummary(s)}</div>`
   }
   if (node.kind === 'session') {
     const agentLabel = typeof node.agent === 'string' ? node.agent.trim() : ''
@@ -239,9 +254,8 @@ function subHtml(node) {
   }
   if (node.kind === 'pseudo') {
     const ps = count(node)
-    const summary = `运行中 ${ps.working} · 等待中 ${ps.waitingExternal} · 等你处理 ${ps.waiting}`
     const path = node.where ? `<div class="workspace-path" title="${esc(node.where)}">${esc(node.where)}</div>` : ''
-    return `<div class="workspace-summary">${summary}</div>${path}`
+    return `<div class="workspace-summary">${groupSummary(ps)}</div>${path}`
   }
   return ''
 }
@@ -436,6 +450,7 @@ function applySnapshot(snapshot) {
   state.snapshot = snapshot
   state.snapshotKey = key
   state.loaded = true
+  if (first) state.collapsed = allBranchIds(snapshot.roots)
   if (changed || first) renderAll()
 }
 
@@ -597,17 +612,7 @@ function toggleCollapse(id) {
 function toggleAll() {
   const roots = displayedRoots()
   const expanded = anyExpanded(roots)
-  if (expanded) {
-    const ids = new Set()
-    for (const root of roots) {
-      walk(root, (node) => {
-        if (node.children && node.children.length) ids.add(node.id)
-      })
-    }
-    state.collapsed = ids
-  } else {
-    state.collapsed = new Set()
-  }
+  state.collapsed = expanded ? allBranchIds(roots) : new Set()
   renderAll()
 }
 
@@ -619,7 +624,7 @@ function toggleFilter() {
     state.collapsed = new Set()
   } else {
     state.filterActive = false
-    state.collapsed = new Set(state.collapsedBeforeFilter || ['pseudo:workspaces'])
+    state.collapsed = new Set(state.collapsedBeforeFilter || allBranchIds(state.snapshot.roots))
     state.collapsedBeforeFilter = null
   }
   renderAll()
