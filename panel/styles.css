@@ -283,6 +283,8 @@ html:not([data-theme]) body { visibility: hidden; }
   line-height: 1;
 }
 .ico svg { width: 14px; height: 14px; display: block; }
+.ico-btn { padding: 0; border: 0; font-family: inherit; cursor: pointer; }
+.ico-btn:hover { outline: 2px solid color-mix(in srgb, var(--rtb-run) 45%, transparent); outline-offset: 1px; }
 .ico.avatar {
   border-radius: 50%;
   color: #fff;

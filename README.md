@@ -2,7 +2,11 @@
 
 > **English quickstart** — `orca-running-thread-board` is an Orca sidebar plugin that shows a live, hierarchical board of Orca bots, sessions, and workers (including nested workers), with agent and model labels. The direct-workspace group stays on top and is split by project / worktree (same-name workspaces show their path), with bots below; every group shows a `运行中 / 等待中 / 等你处理` summary. The board is rebuilt from Orca on every refresh, so finished tasks appear even if nobody was watching; they stay for 7 days or until you close them. It only reads local Orca data and makes no network requests. Zero npm dependencies; requires Orca >= 1.4.248 (plugin API 1). Install with `orca plugin install iamroma/orca-running-thread-board@v0.4.1` (or without the version for the latest `vX.Y.Z` tag), then approve the trusted-worker plugin. Open it from the right sidebar as「运行线程」— it starts fully collapsed; expand groups with the chevrons or the top-right expand-all button, and use the filter button to show only live/waiting tasks. Licensed under MIT.
 
-![运行线程看板预览](docs/screenshot.png)
+![把精力留给等你的事：运行线程看板分层显示运行中与等你处理的任务](images/cover.png)
+
+| 谁派生了谁，一层层看清 | 点一下，只看等你的 | 深色浅色，随手切换 |
+| --- | --- | --- |
+| ![看板按 Bot、会话、Worker 逐层展开，没有 Bot 的会话按项目分组](images/overview.png) | ![选中「等你处理」后，看板只显示等你处理的任务及其上级](images/waiting.png) | ![看板的浅色与深色主题](images/dark.png) |
 
 Orca 侧栏插件「运行线程看板」：实时、分层展示本机正在运行和最近 7 天内结束的 Orca 任务，看清每个任务从哪里发起、又派生了什么。高保真原型见 `docs/prototype.html`。
 
@@ -46,7 +50,7 @@ Bot                        ← 按最早任务创建时间排下面
 
 | 想做什么 | 怎么操作 |
 | --- | --- |
-| 展开查看某个 Bot 或文件夹 | 首次打开默认全部折叠；点行左侧 `›` 展开单支，或点右上角「全部展开 / 全部折叠」。 |
+| 展开查看某个 Bot 或文件夹 | 首次打开默认全部折叠；点行左侧 `›` 或双击整行展开 / 收起单支，或点右上角「全部展开 / 全部折叠」。 |
 | 只看还在跑 / 等待的任务 | 点右上角漏斗按钮，只保留运行中、等待中、等你处理节点（含必要祖先并自动展开）；再点一次恢复完整树和原折叠状态。 |
 | 一眼查有没有事等你 | 看顶部「等你处理」的琥珀色数字，点一下就只剩这些任务并自动展开；也可以看对应 Bot / 文件夹行的 `等你处理 N` 汇总。 |
 | 处理等待中的 Item | 等待备注里的 `Item #N` 可点击：会先跳到对应会话，再在 Orca 右侧栏打开该 Item；也可以直接点行尾「查看」定位会话 / Worker。 |
@@ -126,6 +130,7 @@ Bot                        ← 按最早任务创建时间排下面
   - 直接工作区会话（非 Bot）：打开会话所在工作区（宿主 API `workspace.open`，失败时回退 `orca worktree activate`）。Orca 目前没有公开的方法切换到指定的非 Bot 会话标签页，所以工作区里有多个标签页时会停在上次打开的那个，提示会写明要选择的会话名。
   - Worker：优先 `terminal.focus` / `workspace.open` 宿主 API，再回退 `orca worktree activate --worktree id:<worktreeId>`；无自身目标时打开父会话（父会话不是 Bot 会话时，只打开其工作区），失败会以 toast 给出可读原因。
   - 活跃行悬停 / 聚焦时显示，已完成行常显；点击成功会闪烁该行。
+  - 点 Bot、会话、Worker 行左侧的图标等同于点「查看」。
 - **Item #N 跳转**：等待备注里的 `Item #N`（「等你处理 Item #199」/「等待中 Item #199」）是可点击链接；点击后先跳转到对应会话，再通过 Orca 深链 `orca://bot/<botId>?botItem=<N>` 在右侧栏打开对应 Item 事项。Bot 侧会话同时保留「查看」按钮。
 - **关闭**：Bot 根、会话、Worker 无论处于运行中 / 等你处理 / 等待中 / 排队中 / 已完成，都显示关闭按钮（活跃 / 等待行悬停或聚焦时显示，已完成行常显）；点击立即把该节点整棵子树从看板隐藏，**不影响 Orca 真实任务**；关闭记录持久化，重启后仍有效。「直接工作区（非 Bot）」伪根是容器，仍不可关闭。
   - 关闭时为子树里每个节点各记一条关闭记录：关闭时间、当时的状态，以及（仅等待类状态）等待备注的摘要。之后每次刷新都拿任务的现状与这条记录比较，不依赖是否捕捉到某次状态变化。

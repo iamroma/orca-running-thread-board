@@ -270,6 +270,54 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const clickTheme = (panel: ReturnType<typeof loadPanel>) =>
   panel.listeners.click[0]({ target: { closest: () => ({ dataset: { stub: 'theme' } }) } })
 
+test('点图标等于查看，双击的第二下不重复打开', async () => {
+  const { context, listeners, requests } = loadPanel()
+  const html = JSON.parse(JSON.stringify(vm.runInContext(`(() => {
+    const row = (kind, extra) => nodeHtml({ id: kind + ':1', kind, name: '名称', status: 'working', canView: true, canDismiss: true, children: [], ...extra })
+    applySnapshot({ generatedAt: 1, stats: {}, roots: [{ id: 'session:1', kind: 'session', name: '名称', status: 'working', canView: true, canDismiss: true, children: [] }] })
+    return { bot: row('bot'), session: row('session'), worker: row('worker'), pseudo: row('pseudo'), fixed: row('session', { canView: false }) }
+  })()`, context)))
+  for (const kind of ['bot', 'session', 'worker']) {
+    assert.match(html[kind], new RegExp(`<button class="ico ico-btn [^>]*data-action="view" data-id="${kind}:1"`))
+  }
+  assert.ok(!html.pseudo.includes('ico-btn'), '分组没有可查看的对象')
+  assert.ok(!html.fixed.includes('ico-btn'))
+
+  const iconButton = { dataset: { action: 'view', id: 'session:1' } }
+  for (const detail of [1, 2]) listeners.click![0]!({ detail, target: { closest: () => iconButton } })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(requests.filter((r) => r.name === 'board.view').map((r) => r.input.id), ['session:1'])
+})
+
+test('双击整行展开或收起，按钮、图标和没有下级的行不响应', () => {
+  const { context, listeners } = loadPanel()
+  vm.runInContext(`applySnapshot({ generatedAt: 1, stats: {}, roots: [{
+    id: 'bot:a', kind: 'bot', name: 'A', status: 'working', canView: true, canDismiss: true,
+    children: [{ id: 'session:leaf', kind: 'session', name: 'S', status: 'working', canView: true, canDismiss: true, children: [] }],
+  }] })`, context)
+  const collapsed = () => vm.runInContext('[...state.collapsed].join()', context)
+  // 双击落在行内文字，或行内的按钮上。
+  const on = (row: string, onButton = false) => {
+    let prevented = false
+    const event = {
+      detail: 2,
+      preventDefault: () => { prevented = true },
+      target: { closest: (selector: string) => selector === '[data-row]' ? { dataset: { row } } : onButton ? {} : null },
+    }
+    listeners.mousedown![0]!(event)
+    listeners.dblclick![0]!(event)
+    return prevented
+  }
+  assert.equal(collapsed(), 'bot:a')
+  assert.equal(on('bot:a'), true, '双击时不选中文字')
+  assert.equal(collapsed(), '')
+  assert.equal(on('session:leaf'), false)
+  assert.equal(on('bot:a', true), false)
+  assert.equal(collapsed(), '')
+  on('bot:a')
+  assert.equal(collapsed(), 'bot:a')
+})
+
 test('标题旁显示插件版本，未知时不显示', () => {
   const { context } = loadPanel()
   const result = JSON.parse(JSON.stringify(vm.runInContext(`(() => {
