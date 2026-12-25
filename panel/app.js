@@ -266,15 +266,20 @@ function pill(status) {
   return `<span class="pill"><i></i>${esc(status)}</span>`
 }
 
+/** Where viewing is possible the icon is a shortcut for the 查看 button, which keeps the tab stop. */
 function icon(node) {
-  if (node.kind === 'bot') {
-    return `<span class="ico avatar">${esc(initialOf(node))}</span>`
-  }
-  if (node.kind === 'pseudo') return `<span class="ico ico-pseudo">${SVG.folder}</span>`
-  if (node.kind === 'session') {
-    return `<span class="ico ico-session${node.status === 'done' ? ' is-muted' : ''}">${SVG.chat}</span>`
-  }
-  return `<span class="ico ico-worker${node.status === 'done' ? ' is-muted' : ''}">${SVG.term}</span>`
+  let cls = 'ico-worker'
+  let glyph = SVG.term
+  if (node.kind === 'bot') { cls = 'avatar'; glyph = esc(initialOf(node)) }
+  else if (node.kind === 'pseudo') { cls = 'ico-pseudo'; glyph = SVG.folder }
+  else if (node.kind === 'session') { cls = 'ico-session'; glyph = SVG.chat }
+  if (node.status === 'done' && (node.kind === 'session' || node.kind === 'worker')) cls += ' is-muted'
+  if (!canView(node)) return `<span class="ico ${cls}">${glyph}</span>`
+  return `<button class="ico ico-btn ${cls}" type="button" tabindex="-1" data-action="view" data-id="${esc(node.id)}" title="点击查看" aria-label="查看">${glyph}</button>`
+}
+
+function canView(node) {
+  return node.kind !== 'pseudo' && node.canView !== false
 }
 
 function kindTag(kind, word) {
@@ -355,11 +360,11 @@ function nodeHtml(node) {
   const flashing = state.flash && state.flash.id === node.id && Date.now() < state.flash.until
 
   const chev = hasKids
-    ? `<button class="chev" type="button" data-toggle="${esc(node.id)}" aria-label="${collapsed ? '展开' : '折叠'}">${SVG.chev}</button>`
+    ? `<button class="chev" type="button" data-toggle="${esc(node.id)}" title="${collapsed ? '展开' : '折叠'}（也可双击整行）" aria-label="${collapsed ? '展开' : '折叠'}">${SVG.chev}</button>`
     : '<span class="chev-space"></span>'
 
   let actions = ''
-  if (node.kind !== 'pseudo' && node.canView !== false) {
+  if (canView(node)) {
     const viewBtn = `<button class="btn btn-view" type="button" data-action="view" data-id="${esc(node.id)}">查看</button>`
     const closeBtn = node.canDismiss
       ? `<button class="btn btn-close" type="button" data-action="close" data-id="${esc(node.id)}">关闭</button>`
@@ -790,6 +795,15 @@ async function toggleTheme() {
   }
 }
 
+/** The branch a double-click folds; null on buttons, links and rows without children. */
+function foldTarget(event) {
+  const target = event.target
+  if (!target || !target.closest || target.closest('button, a')) return null
+  const row = target.closest('[data-row]')
+  const node = row ? findNode(row.dataset.row) : null
+  return node && node.children && node.children.length > 0 ? node.id : null
+}
+
 function bindEvents() {
   document.addEventListener('click', (event) => {
     const target = event.target && event.target.closest
@@ -819,9 +833,21 @@ function bindEvents() {
     const action = target.dataset.action
     const id = target.dataset.id
     if (!id) return
-    if (action === 'view') void handleView(id)
+    if (action === 'view') {
+      // The second click of a double-click would open the same thing again.
+      if (!(event.detail > 1)) void handleView(id)
+    }
     else if (action === 'open-item') void handleOpenItem(id)
     else if (action === 'close') void handleClose(id)
+  })
+
+  document.addEventListener('dblclick', (event) => {
+    const id = foldTarget(event)
+    if (id) toggleCollapse(id)
+  })
+  // Keeps the double-click from also selecting a word; dragging still selects text.
+  document.addEventListener('mousedown', (event) => {
+    if (event.detail > 1 && foldTarget(event)) event.preventDefault()
   })
 
   document.addEventListener('visibilitychange', () => {
