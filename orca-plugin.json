@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "running-thread-board",
   "name": "运行线程看板",
-  "version": "0.2.1",
-  "description": "实时分层看板：查看 Orca Bot、会话与 Worker 及其嵌套关系，展示会话与 Worker 的 agent 和模型；任务结束后保留 7 天，可随时手动关闭。只读本地 Orca 数据。",
+  "version": "0.3.0",
+  "description": "实时分层看板：按项目 / 文件夹分组查看 Orca Bot、会话与 Worker 及嵌套关系，显示状态汇总、agent 与模型；可直达会话与待办，任务结束后保留 7 天、可随时手动关闭。只读本地 Orca 数据。",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.248"
