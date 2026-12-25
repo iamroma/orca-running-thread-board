@@ -72,6 +72,7 @@ test('worker registers board handlers and answers get/view/dismiss through them'
   const dismiss = handlers.get('board.dismiss')!
 
   const first = await get()
+  assert.match(first.version, /^\d+\.\d+\.\d+/)
   assert.equal(first.ok, true)
   assert.equal(first.snapshot.roots.length, 1)
   assert.equal(first.snapshot.roots[0].children[0].children[0].id, 'worker:w1')

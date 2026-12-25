@@ -31,6 +31,7 @@ const state = {
   filter: null,
   flash: null,
   loaded: false,
+  version: null,
   theme: 'light',
 }
 
@@ -440,6 +441,7 @@ function headHtml(stats, roots) {
     '<div class="p-title-row">' +
       `<span class="p-activity">${SVG.activity}</span>` +
       '<span class="p-title">运行线程</span>' +
+      (state.version ? `<span class="p-version" title="插件版本 ${esc(state.version)}">v${esc(state.version)}</span>` : '') +
       (loaded ? '' : '<span class="p-count">正在读取…</span>') +
       '<span class="p-spacer"></span>' + themeButtonHtml() + filterBtn + collapseBtn +
     '</div>' +
@@ -602,6 +604,11 @@ function applyGetResponse(answer) {
     ? answer.warnings.filter((item) => typeof item === 'string' && item.length > 0)
     : []
   if (answer.ok === false) warnings = [staleWarning('刷新失败', answer.snapshot.generatedAt, answer.error), ...warnings]
+  const version = typeof answer.version === 'string' && answer.version ? answer.version : null
+  if (version !== state.version) {
+    state.version = version
+    if (state.loaded) renderHead()
+  }
   applySnapshot(answer.snapshot)
   const changed = JSON.stringify(warnings) !== JSON.stringify(state.warnings)
   state.warnings = warnings

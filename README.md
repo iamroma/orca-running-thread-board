@@ -123,8 +123,8 @@ Bot                        ← 按最早任务创建时间排下面
 - **查看**：在 Orca 中聚焦真实对象。
   - Bot：`orca bot chats open <homeChatId> --bot <name> --focus`。
   - Bot 会话：打开对应 bot chat；失败时回退到工作区。
-  - 直接工作区会话：先显示项目，再通过本机 IPC 的 `agentSession.reveal` 恢复会话标签页；查询匹配会话 ID 的标签页并调用 `session.tabs.activate`，同项目内也会切换到指定会话。仅连接本机命名管道 / Unix socket，不发送消息或启动 Agent。此处使用 Orca 内部协议；版本不支持或会话已删除时明确报错，不将打开项目当成定位成功。
-  - Worker：优先 `terminal.focus` / `workspace.open` 宿主 API，再回退 `orca worktree activate --worktree id:<worktreeId>`；无自身目标时定位父会话，失败会以 toast 给出可读原因。
+  - 直接工作区会话（非 Bot）：打开会话所在工作区（宿主 API `workspace.open`，失败时回退 `orca worktree activate`）。Orca 目前没有公开的方法切换到指定的非 Bot 会话标签页，所以工作区里有多个标签页时会停在上次打开的那个，提示会写明要选择的会话名。
+  - Worker：优先 `terminal.focus` / `workspace.open` 宿主 API，再回退 `orca worktree activate --worktree id:<worktreeId>`；无自身目标时打开父会话（父会话不是 Bot 会话时，只打开其工作区），失败会以 toast 给出可读原因。
   - 活跃行悬停 / 聚焦时显示，已完成行常显；点击成功会闪烁该行。
 - **Item #N 跳转**：等待备注里的 `Item #N`（「等你处理 Item #199」/「等待中 Item #199」）是可点击链接；点击后先跳转到对应会话，再通过 Orca 深链 `orca://bot/<botId>?botItem=<N>` 在右侧栏打开对应 Item 事项。Bot 侧会话同时保留「查看」按钮。
 - **关闭**：Bot 根、会话、Worker 无论处于运行中 / 等你处理 / 等待中 / 排队中 / 已完成，都显示关闭按钮（活跃 / 等待行悬停或聚焦时显示，已完成行常显）；点击立即把该节点整棵子树从看板隐藏，**不影响 Orca 真实任务**；关闭记录持久化，重启后仍有效。「直接工作区（非 Bot）」伪根是容器，仍不可关闭。

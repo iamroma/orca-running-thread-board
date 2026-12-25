@@ -270,6 +270,19 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const clickTheme = (panel: ReturnType<typeof loadPanel>) =>
   panel.listeners.click[0]({ target: { closest: () => ({ dataset: { stub: 'theme' } }) } })
 
+test('标题旁显示插件版本，未知时不显示', () => {
+  const { context } = loadPanel()
+  const result = JSON.parse(JSON.stringify(vm.runInContext(`(() => {
+    const snapshot = { generatedAt: 1, stats: {}, roots: [] }
+    applyGetResponse({ ok: true, snapshot })
+    const unknown = headEl.innerHTML
+    applyGetResponse({ ok: true, snapshot, version: '0.4.0' })
+    return { unknown, known: headEl.innerHTML }
+  })()`, context)))
+  assert.ok(!result.unknown.includes('p-version'))
+  assert.ok(result.known.includes('运行线程</span><span class="p-version" title="插件版本 0.4.0">v0.4.0</span>'))
+})
+
 test('主题默认浅色，点击切换深色并记住选择', async () => {
   const panel = loadPanel({ hostScheme: 'light' })
   assert.equal(panel.root.dataset.theme, undefined, 'nothing is shown before the saved choice is known')
