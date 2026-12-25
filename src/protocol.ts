@@ -68,6 +68,8 @@ export type BoardGetResponse = {
   snapshot: BoardSnapshot
   error?: string
   warnings?: string[]
+  /** The running plugin's version; added by the worker, null when unknown. */
+  version?: string | null
 }
 
 export type BoardViewResponse = {

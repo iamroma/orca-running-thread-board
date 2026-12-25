@@ -356,7 +356,6 @@ test('board.view opens bots, bot sessions, direct sessions and workers; failures
     orca: fakeOrca(storage, host),
     collector: scriptedCollector([observation]),
     opener,
-    sessionRevealer: async (sessionId) => { opener.calls.push({ kind: 'session', params: { sessionId } }) },
     now: () => now,
     ttlMs: 0,
     log: () => {},
@@ -385,11 +384,11 @@ test('board.view opens bots, bot sessions, direct sessions and workers; failures
   assert.ok((workerView.message ?? '').includes('Worker 终端'))
   assert.deepEqual(host.calls.at(-1), { method: 'terminal.focus', params: { terminalId: 'term_w1' } })
 
-  // 同项目内要传入直接会话 ID，打开项目无法切换到对应的会话标签页。
+  // 非 Bot 会话只能打开工作区，提示不能说成已打开会话。
   const directView = await service.view({ id: 'session:direct-1' })
   assert.equal(directView.ok, true)
-  assert.ok((directView.message ?? '').includes('会话 · 排查回调'))
-  assert.deepEqual(opener.calls.at(-1), { kind: 'session', params: { sessionId: 'direct-1' } })
+  assert.equal(directView.message, '已打开所在工作区，请在标签页中选择「排查回调」')
+  assert.deepEqual(host.calls.at(-1), { method: 'workspace.open', params: { workspaceId: 'folder:direct' } })
 
   // Invalid / missing targets.
   const missing = await service.view({ id: 'worker:missing' })
@@ -401,37 +400,40 @@ test('board.view opens bots, bot sessions, direct sessions and workers; failures
   assert.equal(pseudo.ok, false)
 })
 
-test('same-workspace views select each direct session and do not mask a failed selection with workspace success', async () => {
-  const targets: string[] = []
-  const host = fakeHost()
+test('views that only reach a workspace say so and name the session tab to pick', async () => {
+  const host = fakeHost({ workspaceOpen: true })
   const opener = fakeOpener()
+  const direct = { botId: null, botName: null, chatId: null, isDirect: true }
   const service = createBoardService({
     orca: fakeOrca(fakeStorage(), host),
     collector: scriptedCollector([makeObservation({
-      // 三个会话共用一个项目，模拟项目已打开时连续查看不同会话。
-      sessions: ['first', 'second', 'gone'].map((id) => observedSession(id, {
-        botId: null, botName: null, chatId: null, isDirect: true, worktreeId: 'folder:shared',
-      })),
+      sessions: [
+        observedSession('first', { ...direct, name: '会话一', worktreeId: 'folder:shared' }),
+        observedSession('second', { ...direct, name: '会话二', worktreeId: 'folder:shared' }),
+        observedSession('nowhere', { ...direct, name: '无工作区', worktreeId: null }),
+      ],
+      // 自身没有终端和工作区的 Worker 回退到父会话的工作区。
+      workers: [observedWorker('w-child', { creatorSessionId: 'second', worktreeId: null, terminalId: null })],
     })]),
     opener,
-    sessionRevealer: async (id) => {
-      targets.push(id)
-      if (id === 'gone') throw new Error('会话已删除')
-    },
     log: () => {},
   })
   try {
-    assert.equal((await service.view({ id: 'session:first' })).ok, true)
-    assert.equal((await service.view({ id: 'session:second' })).ok, true)
-    const failed = await service.view({ id: 'session:gone' })
-    assert.equal(failed.ok, false)
-    assert.ok(failed.error?.includes('会话已删除'))
-    assert.deepEqual(targets, ['first', 'second', 'gone'])
-    // 精确定位失败不能用 workspace.open 的成功覆盖，否则会重现误导性成功提示。
-    assert.deepEqual(host.calls, ['first', 'second', 'gone'].map(() => ({
+    const messages: Array<string | undefined> = []
+    for (const id of ['session:first', 'session:second', 'worker:w-child']) {
+      const result = await service.view({ id })
+      assert.equal(result.ok, true)
+      messages.push(result.message)
+    }
+    assert.deepEqual(messages, ['会话一', '会话二', '会话二'].map((name) => `已打开所在工作区，请在标签页中选择「${name}」`))
+    assert.deepEqual(host.calls, [1, 2, 3].map(() => ({
       method: 'workspace.open', params: { workspaceId: 'folder:shared' },
     })))
     assert.deepEqual(opener.calls, [])
+
+    const nowhere = await service.view({ id: 'session:nowhere' })
+    assert.equal(nowhere.ok, false)
+    assert.ok(nowhere.error?.includes('没有可打开的目标'))
   } finally {
     service.dispose()
   }

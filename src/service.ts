@@ -20,7 +20,6 @@ import {
 import type { Collector } from './collector.ts'
 import { createLiveCollector } from './collector.ts'
 import { WORKER_CACHE_KEY } from './worker-history.ts'
-import { revealSession } from './session-navigation.ts'
 import {
   createOrcaCliClient,
   isSafeWorktreeId,
@@ -60,8 +59,6 @@ export type BoardServiceOptions = {
   orca: OrcaHostLike
   collector?: Collector
   opener?: BoardOpener
-  /** 精确定位已有的直接工作区会话；测试注入替身以免操作真实 Orca。 */
-  sessionRevealer?: (sessionId: string) => Promise<void>
   cli?: OrcaCli
   now?: () => number
   ttlMs?: number
@@ -84,6 +81,11 @@ function errorText(error: unknown): string {
 function short(text: string, max: number): string {
   const chars = Array.from(text)
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : text
+}
+
+/** 只打开了工作区时的提示：不能说成已打开会话，否则用户会误以为当前标签页就是它。 */
+function workspaceOnlyMessage(sessionName: string): string {
+  return `已打开所在工作区，请在标签页中选择「${short(sessionName, 22)}」`
 }
 
 function validId(input: unknown): string | null {
@@ -296,7 +298,10 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     }
   }
 
-  /** 按节点类型定位真实对象；会话必须携带会话 ID，单独打开项目不能代表已定位。 */
+  /**
+   * 按节点类型打开真实对象，只使用公开的宿主 API 与 orca 命令。Orca 没有公开切换到
+   * 非 Bot 会话标签页的方法，这类会话只能打开所在工作区，提示里要如实说明。
+   */
   async function view(input: unknown): Promise<BoardViewResponse> {
     const id = validId(input)
     if (!id) return { ok: false, error: '无效的节点 ID' }
@@ -327,19 +332,16 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
           if (!node.worktreeId) return { ok: false, error: `打开会话失败：${errorText(error)}` }
           try {
             await openWorkspace(node.worktreeId)
-            return { ok: true, id, kind: 'session', message }
+            return { ok: true, id, kind: 'session', message: workspaceOnlyMessage(node.name) }
           } catch (fallbackError) {
             return { ok: false, error: `打开会话失败：${errorText(error)}；工作区也失败：${errorText(fallbackError)}` }
           }
         }
       }
-      // 直接会话的 ID 保存在节点主键中，chatId 只用于 Bot；同项目多个会话不能
-      // 回退 workspace.open，否则仍停留在原标签页，却向用户报告“已打开会话”。
+      if (!node.worktreeId) return { ok: false, error: '该会话没有可打开的目标（缺少 chat / 工作区信息）' }
       try {
-        // reveal 激活所属项目内的标签页；跨项目时需先显示项目，再精确选中会话。
-        if (node.worktreeId) await openWorkspace(node.worktreeId)
-        await (options.sessionRevealer ?? revealSession)(node.id.slice('session:'.length))
-        return { ok: true, id, kind: 'session', message }
+        await openWorkspace(node.worktreeId)
+        return { ok: true, id, kind: 'session', message: workspaceOnlyMessage(node.name) }
       } catch (error) {
         return { ok: false, error: `打开会话失败：${errorText(error)}` }
       }
@@ -375,19 +377,10 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
             lastFailure = lastFailure ?? errorText(error)
           }
         }
-        if (!parent.botName) {
-          // Worker 没有可打开的自身目标时，也要精确定位父会话而非项目当前会话。
-          try {
-            if (parent.worktreeId) await openWorkspace(parent.worktreeId)
-            await (options.sessionRevealer ?? revealSession)(parent.id.slice('session:'.length))
-            return { ok: true, id, kind: 'worker', message: `已在 Orca 中打开：会话 · ${short(parent.name, 22)}` }
-          } catch (error) {
-            lastFailure = lastFailure ?? errorText(error)
-          }
-        } else if (parent.worktreeId) {
+        if (parent.worktreeId) {
           try {
             await openWorkspace(parent.worktreeId)
-            return { ok: true, id, kind: 'worker', message: `已在 Orca 中打开：会话工作区 · ${short(parent.name, 22)}` }
+            return { ok: true, id, kind: 'worker', message: workspaceOnlyMessage(parent.name) }
           } catch (error) {
             lastFailure = lastFailure ?? errorText(error)
           }
