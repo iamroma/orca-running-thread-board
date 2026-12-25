@@ -204,7 +204,8 @@ test('board.get keeps last good snapshot on collector error and never blanks the
   // Last good board stays visible, with a non-blocking warning.
   assert.equal(failed.snapshot.roots.length, 1)
   assert.equal(failed.snapshot.roots[0].children.length, 1)
-  assert.ok((failed.warnings ?? []).some((text) => text.includes('刷新失败')))
+  // The panel tells the user how old the data is.
+  assert.equal(failed.snapshot.generatedAt, first.snapshot.generatedAt)
   assert.ok(logs.some((line) => line.includes('刷新看板数据失败')))
 
   // The next successful collection takes over again.
@@ -214,6 +215,27 @@ test('board.get keeps last good snapshot on collector error and never blanks the
   const root = recovered.snapshot.roots[0]
   assert.equal(root.status, 'done')
   assert.equal(root.children[0].status, 'done')
+})
+
+test('closing a task while refreshes fail does not make the data look newer', async () => {
+  let now = 5_000_000
+  const service = createBoardService({
+    orca: fakeOrca(fakeStorage()),
+    collector: scriptedCollector([
+      makeObservation({ sessions: [observedSession('s1'), observedSession('s2')] }),
+      new Error('orca cli down'),
+    ]),
+    opener: fakeOpener(),
+    now: () => now,
+    ttlMs: 0,
+    log: () => {},
+  })
+  const first = await service.get()
+  now += 60_000
+  assert.equal((await service.get()).ok, false)
+  const closed = await service.dismiss({ id: 'session:s1' })
+  assert.equal(closed.ok, true)
+  assert.equal(closed.snapshot?.generatedAt, first.snapshot.generatedAt)
 })
 
 test('an initial collection failure returns ok:false with an empty snapshot and no crash', async () => {
@@ -229,6 +251,7 @@ test('an initial collection failure returns ok:false with an empty snapshot and 
   const result = await service.get()
   assert.equal(result.ok, false)
   assert.deepEqual(result.snapshot.roots, [])
+  assert.equal(result.snapshot.generatedAt, 0, 'nothing was read, so there is no data age')
   assert.ok((result.error ?? '').includes('no orca'))
 })
 

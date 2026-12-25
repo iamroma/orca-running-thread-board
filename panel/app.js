@@ -10,11 +10,13 @@ const SVG = {
   shield: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2 3.2 3.8v3.7c0 2.8 2 4.9 4.8 6.5 2.8-1.6 4.8-3.7 4.8-6.5V3.8L8 2Z"/><path d="m6 7.9 1.5 1.4L10 6.5"/></svg>',
   empty: '<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="20" cy="20" r="13"/><path d="M13 20h4l2.2-5 3.2 10 2.2-5H27"/></svg>',
   warn: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 14 13H2L8 2.2Z"/><path d="M8 6.2v3.2M8 11.3h.01"/></svg>',
+  sun: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1"/></svg>',
+  moon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"><path d="M13.4 9.6A5.7 5.7 0 0 1 6.4 2.6a5.7 5.7 0 1 0 7 7Z"/></svg>',
   filter: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M2.3 3.2h11.4L9.5 8.1v4.2l-3 1.4V8.1L2.3 3.2Z"/></svg>',
 }
 
 const emptySnapshot = () => ({
-  generatedAt: Date.now(),
+  generatedAt: 0,
   stats: { liveSessions: 0, runningWorkers: 0, queuedWorkers: 0, waiting: 0, waitingExternal: 0 },
   roots: [],
 })
@@ -25,10 +27,17 @@ const state = {
   warnings: [],
   collapsed: new Set(),
   collapsedBeforeFilter: null,
-  filterActive: false,
+  /** null shows everything; 'live' is the funnel button, otherwise one status from the tiles. */
+  filter: null,
   flash: null,
   loaded: false,
+  theme: 'light',
 }
+
+const THEME_KEY = 'panel.theme.v1'
+/** Orca's own scheme, which decides whether its theme colours fit the panel's. */
+let hostScheme = null
+let themeChosen = false
 
 const headEl = document.getElementById('head')
 const warnEl = document.getElementById('warn')
@@ -72,6 +81,70 @@ function fmtDur(sec) {
   return `${value}s`
 }
 
+/** One unit only: a tile is about 60px wide in a narrow sidebar, and the row shows the exact time. */
+function fmtWait(ms) {
+  const minutes = Math.max(0, Math.floor(Number(ms) / 60_000))
+  if (minutes < 1) return '<1m'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
+}
+
+/** Exact waiting time for a row, to the minute. */
+function fmtWaited(ms) {
+  const minutes = Math.max(0, Math.floor(Number(ms) / 60_000))
+  if (minutes < 60) return fmtWait(ms)
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`
+}
+
+const pad2 = (value) => String(value).padStart(2, '0')
+const fmtDay = (date) => `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+const fmtClock = (date) => `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+
+/** Date and time; the date is left out today unless `full`. */
+function fmtStamp(at, full) {
+  const date = new Date(at)
+  const today = date.toDateString() === new Date().toDateString()
+  return today && !full ? fmtClock(date) : `${fmtDay(date)} ${fmtClock(date)}`
+}
+
+function fmtFinished(at, now) {
+  const minutes = Math.floor((now - at) / 60_000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  const date = new Date(at)
+  const today = new Date(now)
+  if (date.toDateString() === today.toDateString()) return `${Math.floor(minutes / 60)} 小时前`
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+  return date.toDateString() === yesterday.toDateString() ? `昨天 ${fmtClock(date)}` : fmtDay(date)
+}
+
+function timeText(mode, at, now) {
+  if (mode === 'done') return fmtFinished(at, now)
+  return mode === 'wait' ? `已等 ${fmtWaited(now - at)}` : fmtElapsed(now - at)
+}
+
+/** Each row shows the one time that matters for its status; exact values are in the tooltip. */
+function timeHtml(node) {
+  const duration = node.durationSec != null ? `耗时 ${fmtDur(node.durationSec)}` : ''
+  let mode = 'run'
+  let at = Number(node.startedAt)
+  let title = ''
+  if (node.status === 'done') {
+    mode = 'done'
+    at = Number(node.finishedAt)
+    if (!at) return duration ? `<span class="time">${duration}</span>` : ''
+    title = node.kind === 'session' ? `最后活动 ${fmtStamp(at, true)}` : `${fmtStamp(at, true)} 完成`
+    if (duration) title += `，${duration}`
+  } else {
+    if (!at || node.status === 'queued') return ''
+    if (node.status !== 'working') mode = 'wait'
+    title = `${fmtStamp(at, true)} 开始${mode === 'wait' ? '等待' : '运行'}`
+  }
+  return `<span class="time t-${mode}" data-mode="${mode}" data-at="${at}" title="${title}">${timeText(mode, at, Date.now())}</span>`
+}
+
 function short(s, n) {
   const text = String(s == null ? '' : s)
   const chars = Array.from(text)
@@ -107,12 +180,24 @@ function isLiveNode(node) {
     || node.status === 'waiting_external'
 }
 
-// Filter ON: keep only live nodes, but retain any ancestor of a visible node so
-// the underlying hierarchy stays intact; branches with no live nodes are pruned.
-function filterRoots(roots) {
+function matchesFilter(node, filter) {
+  if (filter === 'live') return node.kind !== 'pseudo' && isLiveNode(node)
+  // Same scope as count(): a container's derived status is not a task.
+  if (node.kind !== 'session' && node.kind !== 'worker') return false
+  return node.status === filter || (filter === 'waiting' && node.status === 'blocked')
+}
+
+// Filter ON: keep only matching nodes, but retain any ancestor of a visible node so
+// the underlying hierarchy stays intact; branches with no matching nodes are pruned.
+function filterRoots(roots, filter = 'live') {
   const visit = (node) => {
     const kids = (node.children || []).map(visit).filter(Boolean)
-    if (kids.length > 0 || (node.kind !== 'pseudo' && isLiveNode(node))) return { ...node, children: kids }
+    if (kids.length > 0 || matchesFilter(node, filter)) {
+      // Summaries describe the whole group, not just what the filter leaves visible.
+      return node.kind === 'bot' || node.kind === 'pseudo'
+        ? { ...node, children: kids, counts: count(node) }
+        : { ...node, children: kids }
+    }
     return null
   }
   return (roots || []).map(visit).filter(Boolean)
@@ -120,37 +205,35 @@ function filterRoots(roots) {
 
 function displayedRoots() {
   const roots = state.snapshot.roots || []
-  return state.filterActive ? filterRoots(roots) : roots
+  return state.filter ? filterRoots(roots, state.filter) : roots
 }
 
 /** 遍历可见任务树。状态分组按会话和 Worker 各自的状态计数，容器不计入。 */
 function count(node) {
-  const out = { liveSessions: 0, runningWorkers: 0, queuedWorkers: 0, waiting: 0, waitingExternal: 0, working: 0 }
+  const out = {
+    liveSessions: 0, working: 0, workingSessions: 0, workingWorkers: 0, queued: 0, done: 0,
+    waiting: 0, waitingExternal: 0, waitingSince: null,
+  }
   walk(node, (n) => {
     if (n.kind !== 'session' && n.kind !== 'worker') return
-    if (n.status === 'working') out.working += 1
     if (n.kind === 'session' && n.status !== 'done') out.liveSessions += 1
-    if (n.kind === 'worker') {
-      if (n.status === 'queued') out.queuedWorkers += 1
-      else if (n.status !== 'done') out.runningWorkers += 1
-    }
-    if (n.status === 'waiting' || n.status === 'blocked') out.waiting += 1
+    if (n.status === 'working') {
+      out.working += 1
+      if (n.kind === 'session') out.workingSessions += 1
+      else out.workingWorkers += 1
+    } else if (n.status === 'done') out.done += 1
+    else if (n.status === 'queued') out.queued += 1
     else if (n.status === 'waiting_external') out.waitingExternal += 1
+    else if (n.status === 'waiting' || n.status === 'blocked') {
+      out.waiting += 1
+      if (n.startedAt) out.waitingSince = Math.min(out.waitingSince ?? n.startedAt, n.startedAt)
+    }
   })
   return out
 }
 
 function totalStats(roots) {
-  const out = { liveSessions: 0, runningWorkers: 0, queuedWorkers: 0, waiting: 0, waitingExternal: 0 }
-  for (const root of roots || []) {
-    const c = count(root)
-    out.liveSessions += c.liveSessions
-    out.runningWorkers += c.runningWorkers
-    out.queuedWorkers += c.queuedWorkers
-    out.waiting += c.waiting
-    out.waitingExternal += c.waitingExternal
-  }
-  return out
+  return count({ kind: 'pseudo', children: roots || [] })
 }
 
 function anyExpanded(roots) {
@@ -217,7 +300,7 @@ function groupSummary(counts) {
 
 function subHtml(node) {
   if (node.kind === 'bot') {
-    const s = count(node)
+    const s = node.counts || count(node)
     const status = s.liveSessions > 0 ? `<div>${kindTag('bot', 'Bot')} · ${s.liveSessions} 个会话在跑</div>` : ''
     return `${status}<div class="workspace-summary">${groupSummary(s)}</div>`
   }
@@ -253,7 +336,7 @@ function subHtml(node) {
     return text
   }
   if (node.kind === 'pseudo') {
-    const ps = count(node)
+    const ps = node.counts || count(node)
     const path = node.where ? `<div class="workspace-path" title="${esc(node.where)}">${esc(node.where)}</div>` : ''
     return `<div class="workspace-summary">${groupSummary(ps)}</div>${path}`
   }
@@ -273,14 +356,6 @@ function nodeHtml(node) {
   const chev = hasKids
     ? `<button class="chev" type="button" data-toggle="${esc(node.id)}" aria-label="${collapsed ? '展开' : '折叠'}">${SVG.chev}</button>`
     : '<span class="chev-space"></span>'
-
-  let timeHtml = ''
-  if (done) {
-    if (node.durationSec != null) timeHtml = `<span class="time">耗时 ${fmtDur(node.durationSec)}</span>`
-  } else if (node.startedAt && node.status !== 'queued') {
-    const started = Number(node.startedAt)
-    timeHtml = `<span class="time" data-start="${started}">${fmtElapsed(Date.now() - started)}</span>`
-  }
 
   let actions = ''
   if (node.kind !== 'pseudo' && node.canView !== false) {
@@ -302,39 +377,73 @@ function nodeHtml(node) {
     `<div class="${rowCls}" data-row="${esc(node.id)}">` +
       chev + icon(node) +
       `<div class="label"><div class="name" title="${esc(node.name)}">${esc(node.name)}</div><div class="sub">${subHtml(node)}</div></div>` +
-      (node.kind === 'pseudo' ? '' : `<div class="meta"><div class="meta-top">${pill(node.status)}${timeHtml}</div>${actions}</div>`) +
+      (node.kind === 'pseudo' ? '' : `<div class="meta"><div class="meta-top">${pill(node.status)}${timeHtml(node)}</div>${actions}</div>`) +
     '</div>' + kidsHtml + '</div>'
+}
+
+function tileHtml(status, label, value, title, sub) {
+  const active = state.filter === status
+  // An active tile stays clickable at zero, otherwise its filter could not be switched off here.
+  const disabled = value === 0 && !active
+  const hint = active ? '再点一次显示全部任务' : (disabled ? '' : '点击只看这些任务')
+  const text = [title, hint].filter(Boolean).join('；')
+  return `<button class="tile t-${status}${value > 0 ? ' has-value' : ''}${active ? ' is-active' : ''}" type="button"` +
+    ` data-stub="status" data-status="${status}" title="${esc(text)}" aria-pressed="${active ? 'true' : 'false'}"${disabled ? ' disabled' : ''}>` +
+    `<span class="tile-num"><i></i>${value}</span><span class="tile-label">${label}</span>${sub || ''}</button>`
+}
+
+function tilesHtml(stats) {
+  const since = stats.waiting > 0 ? stats.waitingSince : null
+  const longest = since
+    ? `<span class="tile-sub">最久 <span data-wait-since="${Number(since)}">${esc(fmtWait(Date.now() - since))}</span></span>`
+    : ''
+  return '<div class="p-tiles" role="group" aria-label="任务状态统计">' +
+    tileHtml('waiting', '等你处理', stats.waiting, '需要你回答或批准的会话与 Worker', longest) +
+    tileHtml('working', '运行中', stats.working, `会话 ${stats.workingSessions} · Worker ${stats.workingWorkers}（Worker 在跑时，其所属会话也计入）`) +
+    tileHtml('waiting_external', '等待中', stats.waitingExternal, '在等外部条件，不需要你处理') +
+    tileHtml('queued', '排队中', stats.queued, '尚未真正开始运行的 Worker') +
+    tileHtml('done', '已完成', stats.done, '看板上保留的已完成任务：7 天内且未关闭，与下方「今日完成」口径不同') +
+  '</div>'
+}
+
+function todayHtml(today) {
+  if (!today) return ''
+  const least = today.partial ? '≥' : ''
+  const parts = [`今日完成 Worker ${least}${Number(today.workers) || 0}`, `会话 ${least}${Number(today.sessions) || 0}`]
+  if (today.workerMedianSec != null) {
+    const sec = today.workerMedianSec
+    parts.push(`Worker 耗时中位数 ${fmtDur(sec < 60 ? sec : Math.round(sec / 60) * 60)}`)
+  }
+  const title = '今天结束且目前仍为已完成的任务，含已关闭的；会话按最后活动时间近似。已完成任务在看板保留 7 天或直到关闭' +
+    (today.partial ? '。部分历史尚未读完，实际数量可能更多' : '')
+  return `<div class="p-today" title="${esc(title)}">${parts.map((part) => `<span>${part}</span>`).join(' · ')}</div>`
+}
+
+function themeButtonHtml() {
+  const title = state.theme === 'dark' ? '切换到浅色' : '切换到深色'
+  return `<button class="p-iconbtn" type="button" data-stub="theme" title="${title}" aria-label="${title}">${state.theme === 'dark' ? SVG.sun : SVG.moon}</button>`
 }
 
 function headHtml(stats, roots) {
   const loaded = state.loaded
-  let countTxt = loaded ? `${stats.liveSessions} 会话 · ${stats.runningWorkers} Worker 在跑` : '正在读取…'
-  if (loaded && stats.queuedWorkers > 0) countTxt += ` · ${stats.queuedWorkers} 排队`
-  if (loaded && stats.waitingExternal > 0) countTxt += ` · ${stats.waitingExternal} 等待中`
-  const waitChip = loaded && stats.waiting > 0 ? `<span class="p-wait-chip">${stats.waiting} 个等你处理</span>` : ''
   const expanded = loaded ? anyExpanded(roots) : false
   const title = expanded ? '全部折叠' : '全部展开'
   const collapseBtn = loaded
     ? `<button class="p-iconbtn" type="button" data-stub="collapseAll" title="${title}" aria-label="${title}">${expanded ? SVG.collapse : SVG.expand}</button>`
     : ''
-  const filterTitle = state.filterActive ? '显示全部任务' : '只看运行中、等待中与等你处理'
+  const live = state.filter === 'live'
+  const filterTitle = live ? '显示全部任务' : '只看运行中、等待中与等你处理'
   const filterBtn = loaded
-    ? `<button class="p-iconbtn${state.filterActive ? ' is-active' : ''}" type="button" data-stub="filter" title="${filterTitle}" aria-label="${filterTitle}" aria-pressed="${state.filterActive ? 'true' : 'false'}">${SVG.filter}</button>`
+    ? `<button class="p-iconbtn${live ? ' is-active' : ''}" type="button" data-stub="filter" title="${filterTitle}" aria-label="${filterTitle}" aria-pressed="${live ? 'true' : 'false'}">${SVG.filter}</button>`
     : ''
   return '<div class="p-head">' +
     '<div class="p-title-row">' +
       `<span class="p-activity">${SVG.activity}</span>` +
       '<span class="p-title">运行线程</span>' +
-      `<span class="p-count" title="${esc(countTxt)}">${esc(countTxt)}</span>` +
-      '<span class="p-spacer"></span>' + waitChip + filterBtn + collapseBtn +
+      (loaded ? '' : '<span class="p-count">正在读取…</span>') +
+      '<span class="p-spacer"></span>' + themeButtonHtml() + filterBtn + collapseBtn +
     '</div>' +
-    '<div class="p-legend">' +
-      '<span class="lg"><i class="d-run"></i>运行中</span>' +
-      '<span class="lg"><i class="d-hold"></i>等待中</span>' +
-      '<span class="lg"><i class="d-wait"></i>等你处理</span>' +
-      '<span class="lg"><i class="d-queue"></i>排队中</span>' +
-      '<span class="lg"><i class="d-done"></i>已完成（保留 7 天或直到关闭）</span>' +
-    '</div>' +
+    (loaded ? tilesHtml(stats) + todayHtml(state.snapshot.stats && state.snapshot.stats.today) : '') +
   '</div>'
 }
 
@@ -356,10 +465,15 @@ function emptyHtml() {
     '</div>'
 }
 
+const STATUS_LABELS = { waiting: '等你处理', working: '运行中', waiting_external: '等待中', queued: '排队中', done: '已完成' }
+
 function emptyFilteredHtml() {
+  const label = STATUS_LABELS[state.filter]
+  const title = label ? `没有${label}的任务` : '没有运行中、等待中或等你处理的任务'
+  const sub = label ? `再点一次上方「${label}」可显示全部任务` : '关掉过滤可查看其他节点'
   return `<div class="empty filtered">${SVG.filter}` +
-    '<div class="empty-title">没有运行中、等待中或等你处理的任务</div>' +
-    '<div class="empty-sub">关掉过滤可查看其他节点</div>' +
+    `<div class="empty-title">${title}</div>` +
+    `<div class="empty-sub">${sub}</div>` +
     '</div>'
 }
 
@@ -383,7 +497,7 @@ function renderTree() {
   const allRoots = state.snapshot.roots || []
   const roots = displayedRoots()
   if (allRoots.length === 0) treeEl.innerHTML = emptyHtml()
-  else if (state.filterActive && roots.length === 0) treeEl.innerHTML = emptyFilteredHtml()
+  else if (state.filter && roots.length === 0) treeEl.innerHTML = emptyFilteredHtml()
   else treeEl.innerHTML = roots.length ? roots.map(nodeHtml).join('') : emptyHtml()
   treeEl.scrollTop = scrollTop
 }
@@ -396,10 +510,13 @@ function renderAll() {
 
 function updateTicking() {
   if (document.visibilityState !== 'visible') return
-  const els = treeEl.querySelectorAll('.time[data-start]')
-  for (const el of els) {
-    const started = Number(el.dataset.start)
-    if (Number.isFinite(started)) el.textContent = fmtElapsed(Date.now() - started)
+  for (const el of treeEl.querySelectorAll('.time[data-at]')) {
+    const text = timeText(el.dataset.mode, Number(el.dataset.at), Date.now())
+    if (text !== el.textContent) el.textContent = text
+  }
+  for (const el of headEl.querySelectorAll('[data-wait-since]')) {
+    const since = Number(el.dataset.waitSince)
+    if (Number.isFinite(since)) el.textContent = fmtWait(Date.now() - since)
   }
 }
 
@@ -465,6 +582,12 @@ async function request(name, input) {
   return api.request(name, input || {}, { timeoutMs: name === 'board.get' ? 15_000 : 20_000 })
 }
 
+/** Says how old the board on screen is; a board that was never read has no age to report. */
+function staleWarning(what, generatedAt, error) {
+  const age = generatedAt > 0 ? `，数据截至 ${fmtStamp(generatedAt)}` : ''
+  return `${what}${age}${error ? ` · ${error}` : ''}`
+}
+
 function applyGetResponse(answer) {
   if (!answer || typeof answer !== 'object' || !answer.snapshot || !Array.isArray(answer.snapshot.roots)) {
     state.warnings = ['看板返回了无效数据']
@@ -478,10 +601,7 @@ function applyGetResponse(answer) {
   let warnings = Array.isArray(answer.warnings)
     ? answer.warnings.filter((item) => typeof item === 'string' && item.length > 0)
     : []
-  if (answer.ok === false) {
-    if (answer.error) warnings = [`数据刷新失败：${answer.error}`, ...warnings]
-    if (state.loaded) warnings = [...warnings, '当前显示的是上一次成功的数据']
-  }
+  if (answer.ok === false) warnings = [staleWarning('刷新失败', answer.snapshot.generatedAt, answer.error), ...warnings]
   applySnapshot(answer.snapshot)
   const changed = JSON.stringify(warnings) !== JSON.stringify(state.warnings)
   state.warnings = warnings
@@ -490,7 +610,7 @@ function applyGetResponse(answer) {
 
 function applyGetFailure(error) {
   state.loaded = true
-  state.warnings = [`无法连接看板后台：${errText(error)}`]
+  state.warnings = [staleWarning('无法连接看板后台', state.snapshot.generatedAt, errText(error))]
   renderWarn()
   if (!state.snapshotKey) renderAll()
 }
@@ -616,18 +736,51 @@ function toggleAll() {
   renderAll()
 }
 
-function toggleFilter() {
+/** Filters are exclusive: choosing another one switches, choosing the active one shows everything. */
+function toggleFilter(filter) {
   if (!state.loaded) return
-  if (!state.filterActive) {
-    state.collapsedBeforeFilter = new Set(state.collapsed)
-    state.filterActive = true
+  if (state.filter !== filter) {
+    // Switching between filters keeps the collapse state from before the first one.
+    if (!state.filter) state.collapsedBeforeFilter = new Set(state.collapsed)
+    state.filter = filter
     state.collapsed = new Set()
   } else {
-    state.filterActive = false
+    state.filter = null
     state.collapsed = new Set(state.collapsedBeforeFilter || allBranchIds(state.snapshot.roots))
     state.collapsedBeforeFilter = null
   }
   renderAll()
+}
+
+function applyTheme() {
+  const root = document.documentElement
+  root.dataset.theme = state.theme
+  if (hostScheme === state.theme) delete root.dataset.ownPalette
+  else root.dataset.ownPalette = ''
+}
+
+async function loadTheme() {
+  try {
+    const stored = await window.orca.storage.get(THEME_KEY)
+    // A click made while this was loading wins.
+    if (!themeChosen && (stored === 'dark' || stored === 'light')) state.theme = stored
+  } catch {
+    // The choice is a convenience: without storage the panel simply opens light.
+  }
+  applyTheme()
+  renderHead()
+}
+
+async function toggleTheme() {
+  themeChosen = true
+  state.theme = state.theme === 'dark' ? 'light' : 'dark'
+  applyTheme()
+  renderHead()
+  try {
+    await window.orca.storage.set(THEME_KEY, state.theme)
+  } catch (error) {
+    showToast(`主题已切换，但没能保存：${errText(error)}`)
+  }
 }
 
 function bindEvents() {
@@ -636,8 +789,16 @@ function bindEvents() {
       ? event.target.closest('[data-toggle],[data-action],[data-stub]')
       : null
     if (!target) return
+    if (target.dataset.stub === 'theme') {
+      void toggleTheme()
+      return
+    }
     if (target.dataset.stub === 'filter') {
-      toggleFilter()
+      toggleFilter('live')
+      return
+    }
+    if (target.dataset.stub === 'status') {
+      toggleFilter(target.dataset.status)
       return
     }
     if (target.dataset.stub === 'collapseAll') {
@@ -665,21 +826,26 @@ function bindEvents() {
   try {
     if (window.orca && typeof window.orca.on === 'function') {
       window.orca.on('theme', (theme) => {
-        const scheme = theme && theme.colorScheme
-        if (scheme === 'light') document.documentElement.classList.add('light')
-        else if (scheme === 'dark') document.documentElement.classList.remove('light')
+        hostScheme = (theme && theme.colorScheme) || null
+        // Not before the saved choice is applied, or the panel would flash the default.
+        if (document.documentElement.dataset.theme) applyTheme()
       })
     }
   } catch {
-    // Theme events are optional; CSS falls back to the html.light class.
+    // Theme events are optional; without them the panel keeps its own palette.
   }
 }
 
 function boot() {
   if (!treeEl || !headEl || !warnEl || !footEl || !toastEl) return
   footEl.innerHTML = footHtml()
+  // Orca marks its scheme as a class on <html> and reports later changes as events.
+  hostScheme = ['light', 'dark'].find((scheme) => document.documentElement.classList.contains(scheme)) || null
   bindEvents()
   renderAll()
+  void loadTheme()
+  // Never keep the panel hidden for a slow read.
+  setTimeout(applyTheme, 300)
   setInterval(updateTicking, 1000)
   startPollingNow()
 }
