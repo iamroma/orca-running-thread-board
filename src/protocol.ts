@@ -32,7 +32,6 @@ export type BoardViewNode = {
   initial?: string | null
   avatarColor?: string | null
   canView: boolean
-  canDismiss: boolean
   children: BoardViewNode[]
 }
 
@@ -82,19 +81,10 @@ export type BoardViewResponse = {
 
 export type BoardOpenItemResponse = BoardViewResponse
 
-export type BoardDismissResponse = {
-  ok: boolean
-  message?: string
-  error?: string
-  snapshot?: BoardSnapshot
-  warnings?: string[]
-}
-
 declare module 'orca' {
   interface PluginRequests {
     'board.get': { input?: Record<string, never> | undefined; output: BoardGetResponse }
     'board.view': { input: { id: string }; output: BoardViewResponse }
     'board.openItem': { input: { id: string }; output: BoardOpenItemResponse }
-    'board.dismiss': { input: { id: string }; output: BoardDismissResponse }
   }
 }

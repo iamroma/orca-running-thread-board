@@ -1,7 +1,7 @@
 // Normalizes the read-only local Orca CLI data into sessions and Workers, finished ones included.
 // The pure buildObservation() is what tests exercise; createLiveCollector() only adds
 // caching, bounded concurrency and defensive reads around it.
-import { historyCutoff, isWithinRetention } from './dismissals.ts'
+import { isWithinRetention, RETENTION_MS } from './retention.ts'
 import type { OrcaCli } from './orca-cli.ts'
 import {
   asArray, errorMessage, finiteTimestamp, lower, mapLimit, parseDispatchTime, sessionOfIncarnation, str,
@@ -734,8 +734,7 @@ export function buildObservation(input: ObservationInput): Observation {
 type Slot<T> = { value?: T; at: number; error?: string | null }
 
 export type Collector = {
-  /** `since` spares reading the history of Workers the board will not show; it hides nothing. */
-  collect(since?: number | null): Promise<Observation>
+  collect(): Promise<Observation>
 }
 
 export type LiveCollectorOptions = {
@@ -947,9 +946,9 @@ export function createLiveCollector(options: LiveCollectorOptions): Collector {
   }
 
   return {
-    async collect(since: number | null = null): Promise<Observation> {
+    async collect(): Promise<Observation> {
       const at = now()
-      const cutoff = historyCutoff(at, since)
+      const cutoff = at - RETENTION_MS
       const warnings: string[] = []
 
       const [botsResult, worktreesResult, agentsResult] = await Promise.all([

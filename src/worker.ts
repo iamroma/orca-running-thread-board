@@ -1,5 +1,5 @@
 // The plugin's worker. Orca starts it on the panel's first request; it rebuilds the
-// board from the local Orca CLI (read-only) and keeps only closing records in orca.storage.
+// board from the local Orca CLI (read-only) and keeps only a Worker lineage cache in orca.storage.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createBoardService, type BoardService, type BoardServiceOptions } from './service.ts'
 import { readPluginVersion } from './version.ts'
@@ -15,7 +15,6 @@ export function activateWith(orca: OrcaWorkerApi, overrides: WorkerOverrides = {
   orca.panels.handle('board.get', async () => ({ ...await active.get(), version }))
   orca.panels.handle('board.view', async (input) => active.view(input))
   orca.panels.handle('board.openItem', async (input) => active.openItem(input))
-  orca.panels.handle('board.dismiss', async (input) => active.dismiss(input))
   return active
 }
 

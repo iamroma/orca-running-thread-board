@@ -1,6 +1,6 @@
 # orca-running-thread-board
 
-> **English quickstart** — `orca-running-thread-board` is an Orca sidebar plugin that shows a live, hierarchical board of Orca bots, sessions, and workers (including nested workers), with agent and model labels. The direct-workspace group stays on top and is split by project / worktree (same-name workspaces show their path), with bots below; every group shows a `运行中 / 等待中 / 等你处理` summary. The board is rebuilt from Orca on every refresh, so finished tasks appear even if nobody was watching; they stay for 7 days or until you close them. It only reads local Orca data and makes no network requests. Zero npm dependencies; requires Orca >= 1.4.248 (plugin API 1). Install with `orca plugin install iamroma/orca-running-thread-board@v0.5.0` (or without the version for the latest `vX.Y.Z` tag), then approve the trusted-worker plugin. Open it from the right sidebar as「运行线程」— it starts fully collapsed; expand groups with the chevrons or the top-right expand-all button, and use the filter button to show only live/waiting tasks. Licensed under MIT.
+> **English quickstart** — `orca-running-thread-board` is an Orca sidebar plugin that shows a live, hierarchical board of Orca bots, sessions, and workers (including nested workers), with agent and model labels. The direct-workspace group stays on top and is split by project / worktree (same-name workspaces show their path), with bots below; every group shows a `运行中 / 等待中 / 等你处理` summary. The board is rebuilt from Orca on every refresh, so finished tasks appear even if nobody was watching; they stay for 7 days. It only reads local Orca data and makes no network requests. Zero npm dependencies; requires Orca >= 1.4.248 (plugin API 1). Install with `orca plugin install iamroma/orca-running-thread-board@v0.5.0` (or without the version for the latest `vX.Y.Z` tag), then approve the trusted-worker plugin. Open it from the right sidebar as「运行线程」— it starts fully collapsed; expand groups with the chevrons or the top-right expand-all button, and use the filter button to show only live/waiting tasks. Licensed under MIT.
 
 ![把精力留给等你的事：运行线程看板分层显示运行中与等你处理的任务](images/cover.png)
 
@@ -23,7 +23,7 @@ orca plugin install iamroma/orca-running-thread-board          # 安装最新 vX
 
 插件以 `execution: "trusted-worker"` 运行独立 Node 进程，安装时会先要求审批：不带审批时命令返回 `approval_required`（exit code 3）并列出将授予的权限与指纹，按提示用 `orca plugin install iamroma/orca-running-thread-board@v0.5.0 --approve <fingerprint>` 重跑即可。
 
-声明权限仅 `storage:own`（保存用户的关闭记录、Worker 归属缓存和主题选择）与 `workspace:write`（只用于「查看」时打开/聚焦对象）；数据只读本机 Orca，无网络请求。安装后在 Orca 右侧栏插件里打开「运行线程」面板。
+声明权限仅 `storage:own`（保存 Worker 归属缓存、主题选择和已看记录）与 `workspace:write`（只用于点击任务时打开 / 聚焦对象）；数据只读本机 Orca，无网络请求。安装后在 Orca 右侧栏插件里打开「运行线程」面板。
 
 ## 快速上手
 
@@ -39,7 +39,7 @@ Bot                        ← 按最早任务创建时间排下面
 └─ 会话 → Worker → 子 Worker
 ```
 
-- **顶部五格统计**：`等你处理`（大于 0 时数字变琥珀色，并显示最久等待时长）、`运行中`、`等待中`、`排队中`、`已完成`。会话与各层 Worker 各自计入，每个任务只落在一格；点一格只看这类任务，选中的格子带底色和边框，再点一次恢复。
+- **顶部五格统计**：`等你处理`（大于 0 时数字变琥珀色，并显示最久等待时长）、`运行中`、`等待中`、`排队中`、`已完成`。会话与各层 Worker 各自计入，每个任务只落在一格；点一格只看这类任务，选中的格子带底色和边框，再点一次恢复。`已完成` 下方的 `新 N` 是完成后还没看过的条数。
 - **行尾时间**：运行中是计时，等待类是 `已等 18m`，已完成是 `2 小时前` / `昨天 15:20`；悬停看准确时间和耗时。
 - **今日小结**：`今日完成 Worker N · 会话 N · Worker 耗时中位数 …`，从本机当天 0 点算起。
 - **右上角三个按钮**：深色 / 浅色切换（默认浅色，会记住选择）、「只看活跃」过滤和「全部展开 / 全部折叠」。
@@ -50,18 +50,18 @@ Bot                        ← 按最早任务创建时间排下面
 
 | 想做什么 | 怎么操作 |
 | --- | --- |
-| 展开查看某个 Bot 或文件夹 | 首次打开默认全部折叠；点行左侧 `›` 或双击整行展开 / 收起单支，或点右上角「全部展开 / 全部折叠」。 |
+| 展开查看某个 Bot 或文件夹 | 首次打开默认全部折叠；点 Bot、文件夹或时间分段的整行即可展开 / 收起；会话与 Worker 有下级时点行左侧 `›`。也可以点右上角「全部展开 / 全部折叠」。 |
 | 只看还在跑 / 等待的任务 | 点右上角漏斗按钮，只保留运行中、等待中、等你处理节点（含必要祖先并自动展开）；再点一次恢复完整树和原折叠状态。 |
 | 一眼查有没有事等你 | 看顶部「等你处理」的琥珀色数字，点一下就只剩这些任务并自动展开；也可以看对应 Bot / 文件夹行的 `等你处理 N` 汇总。 |
-| 处理等待中的 Item | 等待备注里的 `Item #N` 可点击：会先跳到对应会话，再在 Orca 右侧栏打开该 Item；也可以直接点行尾「查看」定位会话 / Worker。 |
-| 清理看板 | 点行尾「关闭」隐藏整棵子树，只影响看板，不会停止或修改 Orca 真实任务；已完成任务默认保留 7 天，有新活动时会按规则重新出现。 |
+| 打开某个会话或 Worker | 直接点它所在的行；点 Bot 头像打开 Bot 的聊天。 |
+| 离开回来后找刚完成的 | 点顶部「已完成」：按完成时间从新到旧分段列出，每个会话一条，Worker 收在里面。带蓝点的是完成后还没看过的，格子上的 `新 N` 是条数；点开它或点「全部标为已看」后消失。 |
+| 处理等待中的 Item | 等待备注里的 `Item #N` 可点击：会先跳到对应会话，再在 Orca 右侧栏打开该 Item；也可以直接点整行定位会话 / Worker。 |
 | 区分同名文件夹 | 同层工作区重名时，副标题会直接显示实际路径（如 `/Users/…/App` 或 `C:\team-a\项目`），无需逐条猜归属；路径过长会换行显示。 |
 
 ### 使用小贴士
 
-- 活跃 / 等待行的「查看 / 关闭」按钮在悬停或键盘聚焦时出现；已完成行始终显示。
+- 拖动选中文字不会触发打开，可以复制任务名。键盘：`Tab` 选中一行，`回车` 打开任务或展开分组，`←` / `→` 收起 / 展开。
 - 过滤是面板本地状态，关闭面板后不保留；折叠状态同样只保存在当前面板会话中。
-- 「关闭」记录会持久化保存，重启 Orca 后仍有效；关闭的只是看板节点，不是真实任务。
 - 数据来自本机只读采集，状态变化会有少量缓存延迟（Worker 等待约 8 秒、Bot 待办约 15 秒 / 2 分钟、会话模型约 20 秒），稍等下一次刷新即可。
 
 ## 它显示什么
@@ -80,8 +80,7 @@ Bot                        ← 按最早任务创建时间排下面
 看板内容每次刷新都从 Orca 重建，不依赖「之前看到过它在运行」：
 
 - **未结束的任务**一直显示：agent 状态为 `working` / `blocked` / `waiting` 的会话、关联到开放 `needs_you` / `waiting` / `in_progress` 待办的会话（即使 agent 已 `done`），以及处于排队、启动、运行、等待状态的 Worker。
-- **已完成的任务**从最近一次活动起保留 7 天，或直到用户点「关闭」。会话的最近活动取 `max(agent.updatedAt, chat.lastActivityAt)`，Worker 取完成时间。面板没打开、插件没运行时跑完的任务同样会出现。
-- 从 0.1.1 及更早版本升级时，旧看板第一次记录任务之前就已结束的任务不显示，之后有新活动才出现；这个起点满 7 天后自动失效。全新安装直接显示完整 7 天。
+- **已完成的任务**从最近一次活动起保留 7 天，之后自动移除，不需要手动清理。会话的最近活动取 `max(agent.updatedAt, chat.lastActivityAt)`，Worker 取完成时间。面板没打开、插件没运行时跑完的任务同样会出现。
 - 超期的会话如果还挂着 7 天内的 Worker，会作为父节点保留。从未使用过的空会话不显示。
 
 配色原则是让「等你处理」最显眼（深 / 浅主题各有一套取值）：
@@ -90,26 +89,26 @@ Bot                        ← 按最早任务创建时间排下面
 - **类型色只用在图标上**：Bot 头像靛紫、会话图标青绿、Worker 图标玫瑰/洋红，直接工作区图标中性 slate；已完成的会话和 Worker 图标变灰。副标题类型词和子级连接线都是中性色。
 - **状态标签**：运行中蓝点蓝字，等待中灰色空心点，排队中与已完成灰点，等你处理为琥珀标签；每种状态都有文字，不只靠颜色区分。
 
-副标题里的 agent / 模型（如 `pi · easyrouter-agent/deepseek-v4.1-flash`）单独用 `.agent-model` 加粗展示，类型词、位置和等待说明保持原样。行尾「查看」「关闭」按钮为中性描边，「关闭」只在悬停 / 键盘聚焦时变红；已完成行始终显示两者，活跃行仍在悬停/聚焦时显示。
+副标题里的 agent / 模型（如 `pi · easyrouter-agent/deepseek-v4.1-flash`）单独用 `.agent-model` 加粗展示，类型词、位置和等待说明保持原样。行尾只显示状态和时间，没有按钮。
 
 ## 展示顺序
 
 - 每一级兄弟节点（根 / Bot 下会话 / 会话下 Worker / Worker 下嵌套 Worker）都严格按任务真实创建时间（`createdAt`）**正序**：老的在上、新的在下，新任务追加在末尾。
 - 排序只看创建时间，不按运行中 / 等待中 / 等你处理 / 排队中 / 已完成状态重排；状态切换、过滤或折叠都不会让已有节点跳来跳去。
-- 「直接工作区（非 Bot）」伪根固定排在所有 Bot 之前；Bot 之间按最早后代任务的创建时间排序（仍在 7 天内的已完成或已关闭任务也参与计算，避免跳位）；直接工作区下的项目 / 文件夹组按最早后代任务的创建时间排序。创建时间缺失时，会话回退到最早的 Worker 创建时间或活动时间，并在本次运行期间保持不变。
+- 「直接工作区（非 Bot）」伪根固定排在所有 Bot 之前；Bot 之间按最早后代任务的创建时间排序（仍在 7 天内的已完成任务也参与计算，避免跳位）；直接工作区下的项目 / 文件夹组按最早后代任务的创建时间排序。创建时间缺失时，会话回退到最早的 Worker 创建时间或活动时间，并在本次运行期间保持不变。
 
 ## 状态规则
 
 - **运行中**：working 的会话 / Worker。
 - **等你处理**：
-  - 会话：agent 状态 `blocked` 或 `waiting`，**或**该会话 chat 有至少 1 个 `needs_you` 开放待办。待办场景即使 agent 已 `done` 也保持活跃并显示 `等你处理 Item #218`（多项时为 `等你处理 Item #218 等 2 项`）；`chat.id` 匹配 `orcaSessionId` 的普通 Bot 会话与直接工作区会话都适用，不在 `agent list` 里的待办 chat 也会按 item 的 chat id/标题在对应 Bot 下合成等待会话。待办关闭/不再是 `needs_you` 且无其他活跃状态后，会话正常转入「已完成」。已完成或被关闭的会话/祖先，会因待办重新出现而恢复为等待。
+  - 会话：agent 状态 `blocked` 或 `waiting`，**或**该会话 chat 有至少 1 个 `needs_you` 开放待办。待办场景即使 agent 已 `done` 也保持活跃并显示 `等你处理 Item #218`（多项时为 `等你处理 Item #218 等 2 项`）；`chat.id` 匹配 `orcaSessionId` 的普通 Bot 会话与直接工作区会话都适用，不在 `agent list` 里的待办 chat 也会按 item 的 chat id/标题在对应 Bot 下合成等待会话。待办关闭/不再是 `needs_you` 且无其他活跃状态后，会话正常转入「已完成」。已完成的会话会因待办重新出现而恢复为等待。
   - Worker：`worker-show` 的 `observation.agentWait` 报告在等人回答的提示（短 TTL 缓存、不拖慢轮询），或 `projection.attention` 要求 `input`/`approval`/`guidance`，或 stage 直接报告 waiting/blocked。
   - 仅当检测到等待时显示等待备注；`agentWait: null` 表示已检查且不等待。`waiting` item 不会触发「等你处理」，而是归入下面的「等待中」。
 - **等待中**（`waiting_external`）：
   - 会话自身 agent 已结束或缺失、没有任何活跃 Worker 后代、也没有 `needs_you` 待办，但该会话 chat 有至少 1 个开放 `waiting` 或 `in_progress` item（Orca 的外部等待：租约、定时重试、QA/其他 Bot 等，不是等待 owner）。`in_progress` 会话正在推进或等外部条件时也可能保持该状态（例如等共享 SIT 部署租约释放后定时重试）。
   - 保持活跃并撑着 Bot 根节点，不进入已完成；备注：`waiting` item 有 `wait.text` 时显示 `等待中 Item #222 · <wait.text>`（空白折叠、截断在约 78 字内），否则 `in_progress` 或无原因时显示 `等待中 Item #227`；多项时附 `等 N 项`。同一 chat 同时有 `waiting` 与 `in_progress` 时优先使用 `waiting` item 的 `wait.text`/原因，若无原因则取确定性的 `in_progress` item；用中性的灰色样式而不是琥珀的「等你处理」。
   - 优先级：`needs_you` → 等你处理；活跃 agent / 活跃或排队 Worker / agent `blocked|waiting` 保持原状态，**不会**被降级为等待中；仅当会话本会落入已完成且还有 `waiting`/`in_progress` item 时才是等待中。同一 chat 同时有 `needs_you` 与 `waiting`/`in_progress` 时显示等你处理。
-  - 不在 `agent list` 里的 waiting/needs_you chat 也会按 item 的 chat id/标题在对应 Bot 下合成等待会话；`in_progress` item 可能是旧的非会话 chat，因此仅当 chat 能映射到真实会话或已知非群聊 Bot chat 时才合成，避免为失效的群聊/不存在 chat id 生成幽灵会话。`waiting`/`in_progress` item 解决/状态改变且没有其他活跃状态后正常转入已完成；之前被关闭的会话/祖先会因 waiting/in_progress item 重新出现而复活。`planned` 等其他状态仍不纳入。
+  - 不在 `agent list` 里的 waiting/needs_you chat 也会按 item 的 chat id/标题在对应 Bot 下合成等待会话；`in_progress` item 可能是旧的非会话 chat，因此仅当 chat 能映射到真实会话或已知非群聊 Bot chat 时才合成，避免为失效的群聊/不存在 chat id 生成幽灵会话。`waiting`/`in_progress` item 解决/状态改变且没有其他活跃状态后正常转入已完成；item 重新出现时会话恢复为等待。`planned` 等其他状态仍不纳入。
 - **排队中**：Worker 处于 queued / pending / starting 等尚未真正运行的状态。
 - **已完成**：
   - Worker 进入终态（succeeded / failed / stopped / cancelled 等）；
@@ -124,33 +123,25 @@ Bot                        ← 按最早任务创建时间排下面
 
 ## 按钮
 
-- **查看**：在 Orca 中聚焦真实对象。
+- **打开**：点会话或 Worker 的整行、或点 Bot 头像，在 Orca 中聚焦真实对象。
   - Bot：`orca bot chats open <homeChatId> --bot <name> --focus`。
   - Bot 会话：打开对应 bot chat；失败时回退到工作区。
   - 直接工作区会话（非 Bot）：打开会话所在工作区（宿主 API `workspace.open`，失败时回退 `orca worktree activate`）。Orca 目前没有公开的方法切换到指定的非 Bot 会话标签页，所以工作区里有多个标签页时会停在上次打开的那个，提示会写明要选择的会话名。
   - Worker：优先 `terminal.focus` / `workspace.open` 宿主 API，再回退 `orca worktree activate --worktree id:<worktreeId>`；无自身目标时打开父会话（父会话不是 Bot 会话时，只打开其工作区），失败会以 toast 给出可读原因。
-  - 活跃行悬停 / 聚焦时显示，已完成行常显；点击成功会闪烁该行。
-  - 点 Bot、会话、Worker 行左侧的图标等同于点「查看」。
-- **Item #N 跳转**：等待备注里的 `Item #N`（「等你处理 Item #199」/「等待中 Item #199」）是可点击链接；点击后先跳转到对应会话，再通过 Orca 深链 `orca://bot/<botId>?botItem=<N>` 在右侧栏打开对应 Item 事项。Bot 侧会话同时保留「查看」按钮。
-- **关闭**：Bot 根、会话、Worker 无论处于运行中 / 等你处理 / 等待中 / 排队中 / 已完成，都显示关闭按钮（活跃 / 等待行悬停或聚焦时显示，已完成行常显）；点击立即把该节点整棵子树从看板隐藏，**不影响 Orca 真实任务**；关闭记录持久化，重启后仍有效。「直接工作区（非 Bot）」伪根是容器，仍不可关闭。
-  - 关闭时为子树里每个节点各记一条关闭记录：关闭时间、当时的状态，以及（仅等待类状态）等待备注的摘要。之后每次刷新都拿任务的现状与这条记录比较，不依赖是否捕捉到某次状态变化。
-  - 重新出现（清除该节点及祖先路径的关闭记录；子树中其他已关闭的旧节点仍保持隐藏）：
-    - 关闭时未在运行（等你处理 / 等待中 / 已完成）的会话，活动时间晚于关闭时间，例如关闭后收到新消息；即使新的一轮已经跑完也会以「已完成」出现；
-    - 关闭时已完成，现在处于任意未结束状态；关闭时在等待或排队，现在在运行；
-    - 关闭时在等待，等待原因或 item 变了（例如新 Item #，或等待中 ↔ 等你处理）；
-    - 关闭时在运行，而 Orca 报告的本轮开始时间晚于关闭时间（被关闭前就已派出的 Worker 唤醒的不算）；
-    - 已关闭的父节点下出现新任务：没有关闭记录的未结束节点，或关闭之后才创建/活动的已完成节点。
-  - 不会重新出现：关闭时在运行的任务自己跑完或转入等待。第一次看到它停下时，把那一刻的状态和活动时间并入关闭记录，之后再有更晚的活动才算新活动。等待的 item 被解决而会话没有新活动，也保持隐藏。
-  - 关闭记录在对应任务过了 7 天展示期后清理（从关闭时间或并入的活动时间算起）；任务仍在运行、等待或有未关闭 Item 时一直保留。数据读取不完整的那次刷新不清理。
-- **过滤按钮**（头部，紧邻全部折叠按钮左侧）：漏斗图标；关闭时 `title` 为 `只看运行中、等待中与等你处理`，点击开启后只显示 `working` / `waiting`（含 blocked）/ `waiting_external` 节点并保留可见节点的祖先链、剪掉空分支，同时清除折叠状态让匹配节点直接可见，按钮高亮并显示 `aria-pressed="true"`；再次点击恢复完整树（包含未关闭的已完成节点）并恢复之前的折叠状态。过滤为空时显示「没有运行中、等待中或等你处理的任务 / 关掉过滤可查看其他节点」。过滤是面板本地状态，头部计数仍为全量统计。
-- **状态统计**（头部五格，兼作图例）：点击后只显示该状态的会话 / Worker 及其祖先链，规则与过滤按钮相同；两者互斥，选另一个即切换，再点当前项恢复完整树和最初的折叠状态。数量为 0 的格子置灰不可点（正在筛选的除外）。`运行中` 悬停显示会话与 Worker 各多少：Worker 在跑时其所属会话也算运行中。`最久` 从当前等待状态的开始时间算起，不一定是待办的提出时间。`已完成` 是看板上还保留的已完成任务（7 天内、未关闭），与「今日完成」口径不同。
-- **今日小结**：每次刷新从看板数据现算，不另外存储。统计今天结束且目前仍为已完成的任务，包含已关闭的；已完成的会话重新运行后会从中移除。会话按最后活动时间近似；耗时中位数只算有真实起止时间的 Worker。部分历史没读完时数量前加 `≥`。
+  - 打开成功会闪烁该行。
+  - 点分组（Bot、项目、文件夹、时间分段）的整行是展开 / 收起；双击的第二下会被忽略，不会重复打开或又收起。
+- **Item #N 跳转**：等待备注里的 `Item #N`（「等你处理 Item #199」/「等待中 Item #199」）是可点击链接；点击后先跳转到对应会话，再通过 Orca 深链 `orca://bot/<botId>?botItem=<N>` 在右侧栏打开对应 Item 事项。点该行其他位置仍是打开会话。
+- **过滤按钮**（头部，紧邻全部折叠按钮左侧）：漏斗图标；关闭时 `title` 为 `只看运行中、等待中与等你处理`，点击开启后只显示 `working` / `waiting`（含 blocked）/ `waiting_external` 节点并保留可见节点的祖先链、剪掉空分支，同时清除折叠状态让匹配节点直接可见，按钮高亮并显示 `aria-pressed="true"`；再次点击恢复完整树（包含已完成节点）并恢复之前的折叠状态。过滤为空时显示「没有运行中、等待中或等你处理的任务 / 关掉过滤可查看其他节点」。过滤是面板本地状态，头部计数仍为全量统计。
+- **状态统计**（头部五格，兼作图例）：点击后只显示该状态的会话 / Worker 及其祖先链（`已完成` 除外，见下），规则与过滤按钮相同；两者互斥，选另一个即切换，再点当前项恢复完整树和最初的折叠状态。数量为 0 的格子置灰不可点（正在筛选的除外）。`运行中` 悬停显示会话与 Worker 各多少：Worker 在跑时其所属会话也算运行中。`最久` 从当前等待状态的开始时间算起，不一定是待办的提出时间。`已完成` 是最近 7 天内完成的任务，与「今日完成」口径不同。
+- **已完成列表**：点「已完成」后不显示树，改为按完成时间从新到旧，分为最近 1 小时 / 今天 / 昨天 / 更早（更早默认收起）。每个已完成的会话一条，注明所属 Bot，或所属项目 › 工作区，其 Worker 收在里面；没有所属会话的 Worker 单独一条；会话还没结束时，里面已完成的 Worker 不列出，所以条数会小于格子上的数字。
+- **未看标记**：会话完成后没有从看板点开过，名称前有蓝点；看过后又跑了一轮会重新标记。直接在 Orca 里打开的会话插件无从得知，可用「全部标为已看」清除。首次使用时，已有的完成任务都算看过。
+- **今日小结**：每次刷新从看板数据现算，不另外存储。统计今天结束且目前仍为已完成的任务；已完成的会话重新运行后会从中移除。会话按最后活动时间近似；耗时中位数只算有真实起止时间的 Worker。部分历史没读完时数量前加 `≥`。
 - **主题切换**（头部，月亮 / 太阳图标）：默认浅色，点击在深色和浅色间切换，选择会保存，不随 Orca 的主题变化。Orca 与面板深浅一致时沿用 Orca 的主题颜色，不一致时使用面板自带的配色。
-- 头部还有带边框底色的过滤按钮和全部折叠 / 展开按钮。底部为只读与关闭语义说明。首次打开面板默认全部折叠。
+- 头部还有带边框底色的过滤按钮和全部折叠 / 展开按钮。底部为只读说明。首次打开面板默认全部折叠。
 
 ## 数据来源（全部只读）
 
-除「查看」和「关闭」的看板行为外，数据收集只读取本机 Orca CLI（`--environment local --json`，`spawn`/`execFile` 且 `shell:false`，清掉继承的 `ORCA_*` 会话变量，只保留 `ORCA_USER_DATA_PATH`）与本地只读会话记录 DB：
+除点击打开外，数据收集只读取本机 Orca CLI（`--environment local --json`，`spawn`/`execFile` 且 `shell:false`，清掉继承的 `ORCA_*` 会话变量，只保留 `ORCA_USER_DATA_PATH`）与本地只读会话记录 DB：
 
 - `orca bot list --json`：Bot 名称、id、agent。
 - `orca bot chats --bot <name> --all --json`：chat 标题、Home Chat、群聊、`lastActivityAt` 等。`agent list` 不含已休眠或已关闭的 chat，这些会话靠这里补齐，因此会读取全部 Bot；有活跃工作或开放 item 的 Bot 缓存约 1 分钟，其余约 5 分钟。
@@ -170,10 +161,10 @@ Bot                        ← 按最早任务创建时间排下面
 `orca-plugin.json` 声明：
 
 - `storage:own`：只保存三个 key，互不影响：
-  - `board.dismissed.v1`：关闭记录（以及升级时的展示起点），唯一的权威数据。读取失败时不会覆盖原值，下次刷新重试；保存失败时在内存中继续生效、在面板提示并于下次刷新重试。
-  - `board.cache.workers.v1`：已结束 Worker 的归属缓存，只为省去重启后的逐个读取，上限 128 KiB，超出时舍弃最旧的。丢失、损坏或写入失败都不影响看板内容和关闭记录。
+  - `board.cache.workers.v1`：已结束 Worker 的归属缓存，只为省去重启后的逐个读取，上限 128 KiB，超出时舍弃最旧的。丢失、损坏或写入失败都不影响看板内容。
   - `panel.theme.v1`：面板主题选择（`light` / `dark`）；读不到时使用浅色。
-- `workspace:write`：仅用于「查看」时调用宿主 `workspace.open` / `terminal.focus`。
+  - `panel.reviewed.v1`：已看记录，只有一个时间点（在它之前完成的都算看过）和之后逐条看过的会话 ID 与时间；超过 8 天的自动清除。
+- `workspace:write`：仅用于点击打开时调用宿主 `workspace.open` / `terminal.focus`。
 
 `execution: "trusted-worker"`：插件 worker 以当前用户账号权限运行独立 Node 进程，因此能以只读方式执行本机 Orca CLI，并只读打开本地 Orca 会话记录数据库读取会话的 provider/model（`node:sqlite` read-only 连接，只执行 `SELECT`，不写入、不修改 Orca 数据）；没有申请未使用的 `workspace:read` / `agent:read` 等。没有外部 npm 依赖、网络请求、图片或字体资源。
 
@@ -183,14 +174,13 @@ Bot                        ← 按最早任务创建时间排下面
 - 7 天的覆盖范围取决于 Orca 还能列出什么：`agent list` 和 `bot chats` 都不再返回的会话无法显示，例如已关闭标签的非 Bot 会话、Orca 内部的自动整理会话。
 - 展示起点之前派发、运行超过 1 天、起点之后才结束的 Worker，如果插件从未见过它运行、Orca 也不再列出它的会话，可能不会出现。
 - 已完成的会话通常没有耗时，见「状态规则」。
-- 关闭一个运行中的会话后，如果它跑完、又完成了新的一轮，而这期间看板一次都没有刷新，这两次活动无法区分，会话会保持隐藏，直到再有新活动。
 - Worker 标题依赖 `task-list`，失败时回退为工作区名 + dispatch 短 id 或 taskId；Worker 等待检测有约 8 秒缓存，可能略有延迟。
 - 开放 `needs_you` / `waiting` / `in_progress` item 发现存在缓存延迟（热 Bot 约 15 秒、空闲 Bot 约 2 分钟；item 被回答/关闭/状态改变后同理），且只检查每个 Bot 最近 5 页（最多 500 条）；`bot item list` 失败时保留上次 item 并最多降级为缺少该等待信号。`in_progress` item 若指向不在 `agent list` 且无法对应已知 Bot chat 的旧 chat，不会合成会话。
 - 群聊成员会话：普通 Bot chat 的 `chat.id` 通常等于 `orcaSessionId`；群聊 / 特殊 chat id（`bot-group-member-…`）的数据没有稳定的一一对应字段，只能尽力按 chat id、标题或 worktree 的 `bot` 字段映射。无法证明 Bot 归属的会话仍会显示在「直接工作区（非 Bot）」下而不是被丢弃。
-- Bot 根节点「查看」优先用该 Bot 的 Home Chat；如果拿不到 Home Chat id 会回退到它当前会话的 chat，再不行给出提示。
+- 点 Bot 头像时优先用该 Bot 的 Home Chat；如果拿不到 Home Chat id 会回退到它当前会话的 chat，再不行给出提示。
 - 会话的起始时间（耗时/timer）取 Orca 报告的当前状态开始时间，缺失时取本次运行首次看到它活跃的时刻或其活跃 Worker 的派发时间；Worker 起始时间取 dispatch 的派发时间。用于排序的创建时间优先取真实值：会话取本地会话 DB 的 `record_json.createdAt`；Worker 优先取 dispatch 的 `created_at`/`createdAt`，再回退 `dispatched_at` / worker-list 时间。
 - 会话模型来自本地会话记录 DB：pi / claude / codex 等通常有 `options.model`；当前部分 opencode / opencode2 / antigravity 记录没有 `options.model`，此时只显示 agent（如 `opencode`）。模型支持会话中 `/model` 切换，但最多有约 20 秒缓存延迟；DB 暂时不可用时沿用本次运行中已读到的值，否则只显示 agent。
-- 从 0.1.1 及更早版本升级时，旧的 `board.state.v1` 只用于迁移关闭记录，不改写也不删除，可以回滚；回滚期间新关闭的任务在再次升级时会补充迁移。旧版因容量上限已经淘汰掉的关闭记录无法恢复，对应的已完成任务若仍在 7 天内会重新出现。
+- v0.5.1 起不再有「关闭」功能：以前关闭过的任务若仍在 7 天内会重新显示。旧版保存的 `board.dismissed.v1` / `board.state.v1` 不再读取，也不改写或删除。
 
 ## 开发
 
@@ -203,4 +193,4 @@ orca plugin dev load .   # 把当前目录作为开发插件加载（改文件�
 orca plugin dev watch .  # 加载并持续输出日志与重载事件（Ctrl-C 卸载）
 ```
 
-无构建步骤：Orca 加载时直接转译 `src/*.ts`；面板是零依赖的 `panel/index.html` + `styles.css` + `app.js`，通过 `window.orca.plugin.request('board.get' | 'board.view' | 'board.dismiss', input)` 与 worker 通信，仅在 `document.visibilityState === 'visible'` 时约每 2 秒轮询，隐藏即停、恢复可见立即刷新。`npx tsc -p .` 为可选类型检查（本仓库不附带 `node_modules` / TypeScript 依赖）。
+无构建步骤：Orca 加载时直接转译 `src/*.ts`；面板是零依赖的 `panel/index.html` + `styles.css` + `app.js`，通过 `window.orca.plugin.request('board.get' | 'board.view' | 'board.openItem', input)` 与 worker 通信，仅在 `document.visibilityState === 'visible'` 时约每 2 秒轮询，隐藏即停、恢复可见立即刷新。`npx tsc -p .` 为可选类型检查（本仓库不附带 `node_modules` / TypeScript 依赖）。

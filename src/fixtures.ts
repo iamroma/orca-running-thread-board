@@ -140,15 +140,6 @@ export function finishedWorker(overrides: Partial<RawWorker> & { dispatchId: str
   })
 }
 
-/** A `board.state.v1` value in the compact shape plugin 0.1.1 saved. */
-export function legacyState(
-  nodes: Record<string, Record<string, unknown>>,
-  dismissed: Record<string, unknown>,
-  updatedAt: number,
-): Record<string, unknown> {
-  return { version: 1, nodes, dismissed, updatedAt }
-}
-
 export function observedBot(overrides: Partial<ObservedBot> = {}): ObservedBot {
   return {
     id: 'bot-dev',

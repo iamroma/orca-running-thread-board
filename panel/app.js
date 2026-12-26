@@ -30,12 +30,19 @@ const state = {
   /** null shows everything; 'live' is the funnel button, otherwise one status from the tiles. */
   filter: null,
   flash: null,
+  /** In the finished list: branches whose fold state differs from their default, see isCollapsed(). */
+  doneToggled: new Set(),
+  /** What the user has looked at since it finished; null until read from storage. */
+  review: null,
   loaded: false,
   version: null,
   theme: 'light',
 }
 
 const THEME_KEY = 'panel.theme.v1'
+const REVIEW_KEY = 'panel.reviewed.v1'
+/** Finished tasks stay on the board for 7 days, so older marks can never matter again. */
+const REVIEW_KEEP_MS = 8 * 86_400_000
 /** Orca's own scheme, which decides whether its theme colours fit the panel's. */
 let hostScheme = null
 let themeChosen = false
@@ -204,7 +211,54 @@ function filterRoots(roots, filter = 'live') {
   return (roots || []).map(visit).filter(Boolean)
 }
 
+/**
+ * What gets reviewed: a finished session, its Workers inside it. A finished Worker is listed on its
+ * own only when no session owns it; those of a session still going belong to unfinished work.
+ */
+function doneUnits() {
+  const units = []
+  const visit = (node, origin) => {
+    if (node.kind === 'session' || node.kind === 'worker') {
+      if (node.status === 'done') units.push({ ...node, unit: true, origin: origin.join(' › ') })
+      return
+    }
+    // The outer container of workspace groups says nothing about where a task belongs.
+    const path = node.id === 'pseudo:workspaces' ? origin : [...origin, node.name]
+    for (const child of node.children || []) visit(child, path)
+  }
+  for (const root of state.snapshot.roots || []) visit(root, [])
+  return units.sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0))
+}
+
+/** The finished list: newest first, split by how long ago. */
+function doneSections(now = Date.now()) {
+  const today = new Date(now)
+  const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1).getTime()
+  const sections = [
+    { id: 'done:hour', name: '最近 1 小时', from: now - 3_600_000 },
+    { id: 'done:today', name: '今天', from: midnight },
+    { id: 'done:yesterday', name: '昨天', from: yesterday },
+    { id: 'done:older', name: '更早', from: -Infinity },
+  ].map((section) => ({ ...section, kind: 'section', children: [] }))
+  for (const unit of doneUnits()) {
+    sections.find((section) => (unit.finishedAt || 0) >= section.from).children.push(unit)
+  }
+  const filled = sections.filter((section) => section.children.length > 0)
+  // Older tasks start folded, unless there is nothing else to show.
+  return filled.map((section) => ({ ...section, folded: section.id === 'done:older' && filled.length > 1 }))
+}
+
+function isNew(node) {
+  const at = node.finishedAt || 0
+  // A recent Worker can keep an older session on the board after its mark was cleaned up.
+  if (at <= Date.now() - REVIEW_KEEP_MS) return false
+  return Boolean(state.review) && node.status === 'done' && at > state.review.since
+    && at > (state.review.seen[node.id] || 0)
+}
+
 function displayedRoots() {
+  if (state.filter === 'done') return doneSections()
   const roots = state.snapshot.roots || []
   return state.filter ? filterRoots(roots, state.filter) : roots
 }
@@ -237,11 +291,18 @@ function totalStats(roots) {
   return count({ kind: 'pseudo', children: roots || [] })
 }
 
+/** Finished tasks arrive while their list is open, so there only departures from the default are kept. */
+function isCollapsed(node) {
+  if (state.filter !== 'done') return state.collapsed.has(node.id)
+  const byDefault = node.unit === true || node.folded === true
+  return byDefault !== state.doneToggled.has(node.id)
+}
+
 function anyExpanded(roots) {
   let found = false
   for (const root of roots || []) {
     walk(root, (n) => {
-      if (n.children && n.children.length && !state.collapsed.has(n.id)) found = true
+      if (n.children && n.children.length && !isCollapsed(n)) found = true
     })
   }
   return found
@@ -266,7 +327,7 @@ function pill(status) {
   return `<span class="pill"><i></i>${esc(status)}</span>`
 }
 
-/** Where viewing is possible the icon is a shortcut for the 查看 button, which keeps the tab stop. */
+/** Clicking a Bot's row folds it, so its avatar is what opens the Bot's chat. */
 function icon(node) {
   let cls = 'ico-worker'
   let glyph = SVG.term
@@ -274,12 +335,16 @@ function icon(node) {
   else if (node.kind === 'pseudo') { cls = 'ico-pseudo'; glyph = SVG.folder }
   else if (node.kind === 'session') { cls = 'ico-session'; glyph = SVG.chat }
   if (node.status === 'done' && (node.kind === 'session' || node.kind === 'worker')) cls += ' is-muted'
-  if (!canView(node)) return `<span class="ico ${cls}">${glyph}</span>`
-  return `<button class="ico ico-btn ${cls}" type="button" tabindex="-1" data-action="view" data-id="${esc(node.id)}" title="点击查看" aria-label="查看">${glyph}</button>`
+  if (node.kind !== 'bot' || !canView(node)) return `<span class="ico ${cls}">${glyph}</span>`
+  return `<button class="ico ico-btn ${cls}" type="button" tabindex="-1" data-action="view" data-id="${esc(node.id)}" title="打开 Bot 的聊天" aria-label="打开 ${esc(node.name)} 的聊天">${glyph}</button>`
 }
 
 function canView(node) {
   return node.kind !== 'pseudo' && node.canView !== false
+}
+
+function isTask(node) {
+  return node.kind === 'session' || node.kind === 'worker'
 }
 
 function kindTag(kind, word) {
@@ -309,6 +374,16 @@ function subHtml(node) {
     const s = node.counts || count(node)
     const status = s.liveSessions > 0 ? `<div>${kindTag('bot', 'Bot')} · ${s.liveSessions} 个会话在跑</div>` : ''
     return `${status}<div class="workspace-summary">${groupSummary(s)}</div>`
+  }
+  if (node.unit) {
+    const parts = [kindTag(node.kind, node.kind === 'session' ? '会话' : 'Worker')]
+    if (node.agent) parts.push(`<span class="agent-model">${esc(node.agent)}</span>`)
+    let workers = 0
+    for (const child of node.children || []) walk(child, (n) => { if (n.kind === 'worker') workers += 1 })
+    if (workers > 0) parts.push(`含 ${workers} 个 Worker`)
+    // One line of its own: the project comes first and stays readable when a long workspace name is cut.
+    const origin = node.origin ? `<div class="unit-origin" title="${esc(node.origin)}">${esc(node.origin)}</div>` : ''
+    return parts.join(' · ') + origin
   }
   if (node.kind === 'session') {
     const agentLabel = typeof node.agent === 'string' ? node.agent.trim() : ''
@@ -349,10 +424,26 @@ function subHtml(node) {
   return ''
 }
 
+function chevHtml(id, collapsed) {
+  const label = collapsed ? '展开' : '折叠'
+  return `<button class="chev" type="button" tabindex="-1" data-toggle="${esc(id)}" title="${label}" aria-label="${label}">${SVG.chev}</button>`
+}
+
+function sectionHtml(section) {
+  const collapsed = isCollapsed(section)
+  return `<div class="node kind-section${collapsed ? ' is-collapsed' : ''}" data-id="${section.id}" role="treeitem" aria-expanded="${collapsed ? 'false' : 'true'}">` +
+    `<div class="row" data-row="${section.id}" tabindex="0">${chevHtml(section.id, collapsed)}` +
+    `<div class="label"><div class="name">${section.name}<span class="section-count">${section.children.length}</span></div></div></div>` +
+    (collapsed ? '' : `<div class="children" role="group">${section.children.map(nodeHtml).join('')}</div>`) +
+  '</div>'
+}
+
 function nodeHtml(node) {
+  if (node.kind === 'section') return sectionHtml(node)
   const kids = node.children || []
   const hasKids = kids.length > 0
-  const collapsed = state.collapsed.has(node.id)
+  const collapsed = isCollapsed(node)
+  const fresh = (node.unit || node.kind === 'session') && isNew(node)
   const done = node.status === 'done'
   const isRunning = node.status === 'working'
   const isWait = node.status === 'waiting' || node.status === 'blocked'
@@ -360,30 +451,22 @@ function nodeHtml(node) {
   const flashing = state.flash && state.flash.id === node.id && Date.now() < state.flash.until
 
   const chev = hasKids
-    ? `<button class="chev" type="button" data-toggle="${esc(node.id)}" title="${collapsed ? '展开' : '折叠'}（也可双击整行）" aria-label="${collapsed ? '展开' : '折叠'}">${SVG.chev}</button>`
+    ? chevHtml(node.id, collapsed)
     : '<span class="chev-space"></span>'
 
-  let actions = ''
-  if (canView(node)) {
-    const viewBtn = `<button class="btn btn-view" type="button" data-action="view" data-id="${esc(node.id)}">查看</button>`
-    const closeBtn = node.canDismiss
-      ? `<button class="btn btn-close" type="button" data-action="close" data-id="${esc(node.id)}">关闭</button>`
-      : ''
-    actions = `<div class="actions">${viewBtn}${closeBtn}</div>`
-  }
-
-  const rowCls = `row${done ? ' is-done' : ''}${isRunning ? ' is-run' : ''}${isWait ? ' is-wait' : ''}${isHold ? ' is-hold' : ''}${flashing ? ' flash' : ''}`
+  const rowCls = `row${done ? ' is-done' : ''}${isRunning ? ' is-run' : ''}${isWait ? ' is-wait' : ''}${isHold ? ' is-hold' : ''}${fresh ? ' is-new' : ''}${isTask(node) && !canView(node) ? ' is-static' : ''}${flashing ? ' flash' : ''}`
   const nodeCls = `node kind-${esc(node.kind)}${collapsed ? ' is-collapsed' : ''}${done ? ' is-done-node' : ''}`
   const aria = hasKids ? ` role="treeitem" aria-expanded="${collapsed ? 'false' : 'true'}"` : ' role="treeitem"'
-  const kidsHtml = hasKids
+  // The board holds a week of tasks; what is folded away is not worth building.
+  const kidsHtml = hasKids && !collapsed
     ? `<div class="children" role="group">${kids.map(nodeHtml).join('')}</div>`
     : ''
 
   return `<div class="${nodeCls}" data-id="${esc(node.id)}"${aria}>` +
-    `<div class="${rowCls}" data-row="${esc(node.id)}">` +
+    `<div class="${rowCls}" data-row="${esc(node.id)}" tabindex="0">` +
       chev + icon(node) +
-      `<div class="label"><div class="name" title="${esc(node.name)}">${esc(node.name)}</div><div class="sub">${subHtml(node)}</div></div>` +
-      (node.kind === 'pseudo' ? '' : `<div class="meta"><div class="meta-top">${pill(node.status)}${timeHtml(node)}</div>${actions}</div>`) +
+      `<div class="label"><div class="name" title="${esc(node.name)}">${fresh ? '<span class="new-dot" role="img" aria-label="未看" title="完成后还没看过"></span>' : ''}${esc(node.name)}</div><div class="sub">${subHtml(node)}</div></div>` +
+      (node.kind === 'pseudo' ? '' : `<div class="meta"><div class="meta-top">${node.unit ? '' : pill(node.status)}${timeHtml(node)}</div></div>`) +
     '</div>' + kidsHtml + '</div>'
 }
 
@@ -395,7 +478,7 @@ function tileHtml(status, label, value, title, sub) {
   const text = [title, hint].filter(Boolean).join('；')
   return `<button class="tile t-${status}${value > 0 ? ' has-value' : ''}${active ? ' is-active' : ''}" type="button"` +
     ` data-stub="status" data-status="${status}" title="${esc(text)}" aria-pressed="${active ? 'true' : 'false'}"${disabled ? ' disabled' : ''}>` +
-    `<span class="tile-num"><i></i>${value}</span><span class="tile-label">${label}</span>${sub || ''}</button>`
+    `<span class="tile-num${value > 999 ? ' is-long' : ''}"><i></i>${value}</span><span class="tile-label">${label}</span>${sub || ''}</button>`
 }
 
 function tilesHtml(stats) {
@@ -403,12 +486,14 @@ function tilesHtml(stats) {
   const longest = since
     ? `<span class="tile-sub">最久 <span data-wait-since="${Number(since)}">${esc(fmtWait(Date.now() - since))}</span></span>`
     : ''
+  const fresh = doneUnits().filter(isNew).length
+  const unseen = fresh > 0 ? `<span class="tile-sub">新 ${fresh}</span>` : ''
   return '<div class="p-tiles" role="group" aria-label="任务状态统计">' +
     tileHtml('waiting', '等你处理', stats.waiting, '需要你回答或批准的会话与 Worker', longest) +
     tileHtml('working', '运行中', stats.working, `会话 ${stats.workingSessions} · Worker ${stats.workingWorkers}（Worker 在跑时，其所属会话也计入）`) +
     tileHtml('waiting_external', '等待中', stats.waitingExternal, '在等外部条件，不需要你处理') +
     tileHtml('queued', '排队中', stats.queued, '尚未真正开始运行的 Worker') +
-    tileHtml('done', '已完成', stats.done, '看板上保留的已完成任务：7 天内且未关闭，与下方「今日完成」口径不同') +
+    tileHtml('done', '已完成', stats.done, '最近 7 天内完成的任务，与下方「今日完成」口径不同' + (fresh > 0 ? `；其中 ${fresh} 条完成后还没看过` : ''), unseen) +
   '</div>'
 }
 
@@ -420,9 +505,18 @@ function todayHtml(today) {
     const sec = today.workerMedianSec
     parts.push(`Worker 耗时中位数 ${fmtDur(sec < 60 ? sec : Math.round(sec / 60) * 60)}`)
   }
-  const title = '今天结束且目前仍为已完成的任务，含已关闭的；会话按最后活动时间近似。已完成任务在看板保留 7 天或直到关闭' +
+  const title = '今天结束且目前仍为已完成的任务；会话按最后活动时间近似。已完成任务在看板保留 7 天' +
     (today.partial ? '。部分历史尚未读完，实际数量可能更多' : '')
   return `<div class="p-today" title="${esc(title)}">${parts.map((part) => `<span>${part}</span>`).join(' · ')}</div>`
+}
+
+function doneBarHtml() {
+  if (state.filter !== 'done') return ''
+  const units = doneUnits()
+  const fresh = units.filter(isNew).length
+  const title = '每个会话一条，其 Worker 收在里面；会话还没结束时，里面已完成的 Worker 不单独列出'
+  return `<div class="p-done"><span title="${title}">按完成时间 · 共 ${units.length} 条${fresh > 0 ? ` · 新 ${fresh}` : ''}</span>` +
+    (fresh > 0 ? '<button class="btn" type="button" data-stub="seenAll">全部标为已看</button>' : '') + '</div>'
 }
 
 function themeButtonHtml() {
@@ -450,7 +544,7 @@ function headHtml(stats, roots) {
       (loaded ? '' : '<span class="p-count">正在读取…</span>') +
       '<span class="p-spacer"></span>' + themeButtonHtml() + filterBtn + collapseBtn +
     '</div>' +
-    (loaded ? tilesHtml(stats) + todayHtml(state.snapshot.stats && state.snapshot.stats.today) : '') +
+    (loaded ? tilesHtml(stats) + todayHtml(state.snapshot.stats && state.snapshot.stats.today) + doneBarHtml() : '') +
   '</div>'
 }
 
@@ -462,7 +556,7 @@ function warnHtml() {
 }
 
 function footHtml() {
-  return `<div class="p-foot">${SVG.shield}<span>只读 · 关闭只隐藏看板节点，不影响 Orca 真实任务</span></div>`
+  return `<div class="p-foot">${SVG.shield}<span>只读 · 不会停止或修改 Orca 里的任务</span></div>`
 }
 
 function emptyHtml() {
@@ -475,6 +569,12 @@ function emptyHtml() {
 const STATUS_LABELS = { waiting: '等你处理', working: '运行中', waiting_external: '等待中', queued: '排队中', done: '已完成' }
 
 function emptyFilteredHtml() {
+  if (state.filter === 'done' && totalStats(state.snapshot.roots).done > 0) {
+    return `<div class="empty filtered">${SVG.filter}` +
+      '<div class="empty-title">还没有整个完成的会话</div>' +
+      '<div class="empty-sub">已完成的 Worker 所属会话仍在进行；再点一次上方「已完成」可显示全部任务</div>' +
+      '</div>'
+  }
   const label = STATUS_LABELS[state.filter]
   const title = label ? `没有${label}的任务` : '没有运行中、等待中或等你处理的任务'
   const sub = label ? `再点一次上方「${label}」可显示全部任务` : '关掉过滤可查看其他节点'
@@ -493,6 +593,12 @@ function renderWarn() {
   warnEl.innerHTML = warnHtml()
 }
 
+let shownLayout = ''
+
+function layoutKey(roots) {
+  return state.filter === 'done' ? JSON.stringify(roots.map((section) => [section.id, section.children.map((unit) => unit.id)])) : ''
+}
+
 function renderTree() {
   const scrollTop = treeEl.scrollTop
   if (!state.loaded) {
@@ -503,10 +609,19 @@ function renderTree() {
   }
   const allRoots = state.snapshot.roots || []
   const roots = displayedRoots()
+  shownLayout = layoutKey(roots)
+  // Rebuilding the rows would otherwise drop the keyboard position on every refresh.
+  const active = document.activeElement
+  const focusedRow = active && active.dataset ? active.dataset.row : undefined
   if (allRoots.length === 0) treeEl.innerHTML = emptyHtml()
   else if (state.filter && roots.length === 0) treeEl.innerHTML = emptyFilteredHtml()
   else treeEl.innerHTML = roots.length ? roots.map(nodeHtml).join('') : emptyHtml()
   treeEl.scrollTop = scrollTop
+  if (focusedRow) {
+    for (const row of treeEl.querySelectorAll('.row')) {
+      if (row.dataset.row === focusedRow) row.focus({ preventScroll: true })
+    }
+  }
 }
 
 function renderAll() {
@@ -575,7 +690,8 @@ function applySnapshot(snapshot) {
   state.snapshotKey = key
   state.loaded = true
   if (first) state.collapsed = allBranchIds(snapshot.roots)
-  if (changed || first) renderAll()
+  // Finished tasks move between the time sections even when nothing else changes.
+  if (changed || first || layoutKey(displayedRoots()) !== shownLayout) renderAll()
 }
 
 function errText(error) {
@@ -671,19 +787,21 @@ function startPollingNow() {
     return
   }
   stopTimer()
+  void loadReview()
   void pollOnce()
 }
 
 async function handleView(id) {
   const node = findNode(id)
   if (!node) {
-    showToast('找不到该节点，可能已被关闭或已结束')
+    showToast('找不到该节点，可能已超过 7 天保留期')
     return
   }
   try {
     const result = await request('board.view', { id })
     if (result && result.ok) {
       expandAncestors(id)
+      if (doneUnits().some((unit) => unit.id === id && isNew(unit))) markSeen({ since: 0, seen: { [id]: Date.now() } })
       flashRow(id)
       showToast(result.message || fallbackOpenMessage(node))
       void refreshBoard()
@@ -698,7 +816,7 @@ async function handleView(id) {
 async function handleOpenItem(id) {
   const node = findNode(id)
   if (!node) {
-    showToast('找不到该节点，可能已被关闭或已结束')
+    showToast('找不到该节点，可能已超过 7 天保留期')
     return
   }
   try {
@@ -716,41 +834,35 @@ async function handleOpenItem(id) {
   }
 }
 
-async function handleClose(id) {
-  try {
-    const result = await request('board.dismiss', { id })
-    if (result && result.ok) {
-      if (result.snapshot && Array.isArray(result.snapshot.roots)) applySnapshot(result.snapshot)
-      if (Array.isArray(result.warnings) && result.warnings.length) {
-        state.warnings = result.warnings.filter((item) => typeof item === 'string')
-        renderWarn()
-      }
-      showToast(result.message || '已从看板隐藏（不影响 Orca 真实任务）')
-      void refreshBoard()
-    } else {
-      showToast((result && result.error) || '无法关闭该节点')
-    }
-  } catch (error) {
-    showToast(`关闭失败：${errText(error)}`)
-  }
+function toggleId(ids, id) {
+  if (ids.has(id)) ids.delete(id)
+  else ids.add(id)
 }
 
 function toggleCollapse(id) {
-  if (state.collapsed.has(id)) state.collapsed.delete(id)
-  else state.collapsed.add(id)
+  toggleId(state.filter === 'done' ? state.doneToggled : state.collapsed, id)
   renderAll()
 }
 
 function toggleAll() {
   const roots = displayedRoots()
   const expanded = anyExpanded(roots)
-  state.collapsed = expanded ? allBranchIds(roots) : new Set()
+  if (state.filter === 'done') {
+    for (const root of roots) {
+      walk(root, (node) => {
+        if (node.children && node.children.length && isCollapsed(node) !== expanded) toggleId(state.doneToggled, node.id)
+      })
+    }
+  } else state.collapsed = expanded ? allBranchIds(roots) : new Set()
   renderAll()
 }
 
 /** Filters are exclusive: choosing another one switches, choosing the active one shows everything. */
 function toggleFilter(filter) {
   if (!state.loaded) return
+  // The finished list is laid out differently, so a scroll position does not carry over.
+  if (state.filter === 'done' || filter === 'done') treeEl.scrollTop = 0
+  state.doneToggled = new Set()
   if (state.filter !== filter) {
     // Switching between filters keeps the collapse state from before the first one.
     if (!state.filter) state.collapsedBeforeFilter = new Set(state.collapsed)
@@ -769,6 +881,62 @@ function applyTheme() {
   root.dataset.theme = state.theme
   if (hostScheme === state.theme) delete root.dataset.ownPalette
   else root.dataset.ownPalette = ''
+}
+
+/** Null for anything that is not a review record. */
+function parseReview(value) {
+  if (!value || typeof value !== 'object' || !Number.isFinite(value.since)) return null
+  const seen = {}
+  for (const [id, at] of Object.entries(value.seen || {})) if (Number.isFinite(at)) seen[id] = at
+  return { since: value.since, seen }
+}
+
+/** Marks only ever add up, so windows sharing the storage cannot undo each other. */
+function mergeReview(a, b) {
+  if (!a || !b) return a || b
+  const since = Math.max(a.since, b.since)
+  const oldest = Math.max(since, Date.now() - REVIEW_KEEP_MS)
+  const seen = {}
+  for (const [id, at] of [...Object.entries(a.seen), ...Object.entries(b.seen)]) {
+    if (at > oldest) seen[id] = Math.max(at, seen[id] || 0)
+  }
+  return { since, seen }
+}
+
+/** Without a record everything already finished counts as seen; otherwise a week of tasks would be new. */
+async function loadReview() {
+  try {
+    const stored = parseReview(await window.orca.storage.get(REVIEW_KEY))
+    state.review = mergeReview(state.review, stored) || { since: Date.now(), seen: {} }
+    if (!stored) await window.orca.storage.set(REVIEW_KEY, state.review)
+  } catch {
+    // Retried when the panel is shown again; until then nothing is marked as new.
+  }
+  if (state.loaded) renderAll()
+}
+
+function markSeen(marks) {
+  state.review = mergeReview(state.review, marks)
+  void saveReview()
+}
+
+async function saveReview() {
+  try {
+    const stored = parseReview(await window.orca.storage.get(REVIEW_KEY))
+    state.review = mergeReview(state.review, stored)
+    await window.orca.storage.set(REVIEW_KEY, state.review)
+  } catch (error) {
+    showToast(`已标为已看，但没能保存：${errText(error)}`)
+  }
+}
+
+function markAllSeen() {
+  const fresh = doneUnits().filter(isNew)
+  if (fresh.length === 0) return
+  // Up to what is on screen, so a task finishing right now still shows up as new.
+  markSeen({ since: Math.max(...fresh.map((unit) => unit.finishedAt)), seen: {} })
+  renderAll()
+  showToast(`已将 ${fresh.length} 条标为已看`)
 }
 
 async function loadTheme() {
@@ -795,13 +963,24 @@ async function toggleTheme() {
   }
 }
 
-/** The branch a double-click folds; null on buttons, links and rows without children. */
-function foldTarget(event) {
+/** The row under an event, unless it hit a button inside the row, which has its own action. */
+function rowNode(event) {
   const target = event.target
   if (!target || !target.closest || target.closest('button, a')) return null
   const row = target.closest('[data-row]')
-  const node = row ? findNode(row.dataset.row) : null
-  return node && node.children && node.children.length > 0 ? node.id : null
+  const path = row ? findPath(row.dataset.row, displayedRoots()) : null
+  return path ? path[path.length - 1] : null
+}
+
+/** Tasks open, groups fold. */
+function activateRow(node) {
+  if (!isTask(node)) toggleCollapse(node.id)
+  else if (canView(node)) void handleView(node.id)
+}
+
+function hasSelection() {
+  const selection = typeof window.getSelection === 'function' ? window.getSelection() : null
+  return Boolean(selection) && !selection.isCollapsed
 }
 
 function bindEvents() {
@@ -809,7 +988,12 @@ function bindEvents() {
     const target = event.target && event.target.closest
       ? event.target.closest('[data-toggle],[data-action],[data-stub]')
       : null
-    if (!target) return
+    if (!target) {
+      // The second click of a double-click would undo or repeat the first; a drag selects text.
+      const node = event.detail > 1 || hasSelection() ? null : rowNode(event)
+      if (node) activateRow(node)
+      return
+    }
     if (target.dataset.stub === 'theme') {
       void toggleTheme()
       return
@@ -820,6 +1004,10 @@ function bindEvents() {
     }
     if (target.dataset.stub === 'status') {
       toggleFilter(target.dataset.status)
+      return
+    }
+    if (target.dataset.stub === 'seenAll') {
+      markAllSeen()
       return
     }
     if (target.dataset.stub === 'collapseAll') {
@@ -838,16 +1026,22 @@ function bindEvents() {
       if (!(event.detail > 1)) void handleView(id)
     }
     else if (action === 'open-item') void handleOpenItem(id)
-    else if (action === 'close') void handleClose(id)
   })
 
-  document.addEventListener('dblclick', (event) => {
-    const id = foldTarget(event)
-    if (id) toggleCollapse(id)
-  })
-  // Keeps the double-click from also selecting a word; dragging still selects text.
+  // A double-click is just a click here, so it should not select a word; dragging still selects.
   document.addEventListener('mousedown', (event) => {
-    if (event.detail > 1 && foldTarget(event)) event.preventDefault()
+    if (event.detail > 1 && rowNode(event)) event.preventDefault()
+  })
+  document.addEventListener('keydown', (event) => {
+    if (!event.target || !event.target.dataset || !event.target.dataset.row) return
+    const node = rowNode(event)
+    if (!node) return
+    const foldable = Boolean(node.children && node.children.length)
+    if (event.key === 'Enter' || event.key === ' ') activateRow(node)
+    else if (event.key === 'ArrowRight' && foldable && isCollapsed(node)) toggleCollapse(node.id)
+    else if (event.key === 'ArrowLeft' && foldable && !isCollapsed(node)) toggleCollapse(node.id)
+    else return
+    event.preventDefault()
   })
 
   document.addEventListener('visibilitychange', () => {
