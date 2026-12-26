@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "running-thread-board",
   "name": "运行线程看板",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "把精力留给等你的事：结构化分层展示 Bot、会话与 Worker，实时感知哪些任务在运行、哪些在等你处理。可按状态筛选、切换深浅主题、直达 Bot 会话与待办；任务结束后保留 7 天。只读本地 Orca 数据。",
   "icon": "images/icon.png",
   "cover": {
