@@ -168,7 +168,7 @@ test('任务行可聚焦且没有行尾按钮；只有 Bot 头像是按钮', () 
       id: 'bot:root', kind: 'bot', name: 'Bot', status: 'working',
       canView: true, children: [],
     })
-    return { rendered, pseudo, bot, holdPill: pill('waiting_external'), liveHold: isLiveNode({ status: 'waiting_external' }) }
+    return { rendered, pseudo, bot, holdPill: pill('waiting_external') }
   })()`, context)
 
   for (const status of ['working', 'waiting', 'waiting_external', 'queued', 'done']) {
@@ -181,11 +181,10 @@ test('任务行可聚焦且没有行尾按钮；只有 Bot 头像是按钮', () 
   }
   assert.ok(result.bot.includes('data-action="view"'))
   assert.ok(!result.pseudo.includes('data-action="view"'), 'pseudo root must stay non-viewable')
-  assert.ok(result.liveHold, 'waiting_external must be in the live filter set')
   assert.ok(result.holdPill.includes('等待中') && result.holdPill.includes('pill hold'))
 })
 
-test('panel snapshot renders waiting_external note/filter/tiles and every row', () => {
+test('panel snapshot renders waiting_external note/tiles and every row', () => {
   const { context, els } = loadPanel()
   const html = vm.runInContext(`(() => {
     applySnapshot({
@@ -203,13 +202,9 @@ test('panel snapshot renders waiting_external note/filter/tiles and every row', 
         ],
       }],
     })
-    const filtered = filterRoots([{ id: 'bot:root', status: 'working', children: [
-      { id: 'session:ext', status: 'waiting_external', children: [] },
-      { id: 'session:done', status: 'done', children: [] },
-    ] }])
     const folded = treeEl.innerHTML
     toggleAll()
-    return { folded, tree: treeEl.innerHTML, head: headEl.innerHTML, filtered }
+    return { folded, tree: treeEl.innerHTML, head: headEl.innerHTML }
   })()`, context)
   const tree = html.tree as string
   assert.ok(!html.folded.includes('session:work'), 'folded branches are not built')
@@ -222,9 +217,6 @@ test('panel snapshot renders waiting_external note/filter/tiles and every row', 
   assert.ok(tree.includes('等待中 Item #222'))
   assert.ok(!tree.includes('is-wait'), 'waiting_external must not use amber is-wait row class')
   assert.ok(html.head.includes('<span class="tile-num"><i></i>1</span><span class="tile-label">等待中</span>'))
-  assert.ok(html.head.includes('只看运行中、等待中与等你处理'))
-  assert.equal(html.filtered.length, 1)
-  assert.equal(JSON.stringify(html.filtered[0].children.map((child: any) => child.id)), JSON.stringify(['session:ext']))
 })
 
 test('行尾时间：运行计时、已等多久、何时完成，准确时间在悬停提示里', () => {
@@ -412,8 +404,8 @@ test('状态统计互不重叠，点击只看该状态，再点一次恢复折�
   assert.deepEqual(shown(), ['bot:a', 's:run', 'w:queue'])
   press({ stub: 'status', status: 'done' })
   assert.deepEqual(shown(), ['done:older', 's:done'], 'finished tasks are listed by time, not as a tree')
-  press({ stub: 'filter' })
-  assert.deepEqual(shown(), ['bot:a', 's:run', 'w:run', 'w:wait', 's:wait'])
+  press({ stub: 'status', status: 'working' })
+  assert.deepEqual(shown(), ['bot:a', 's:run', 'w:run'])
   press({ stub: 'status', status: 'waiting' })
   press({ stub: 'status', status: 'waiting' })
   assert.deepEqual(shown(), ['bot:a'])
@@ -592,7 +584,7 @@ test('已完成列表默认收起更早和会话内的 Worker，新完成的不�
     'pseudo:workspaces', 'pseudo:project:p', 'pseudo:workspace:x', 's:yesterday', 'pseudo:workspace:folder', 'w:orphan'], '其他视图仍是树')
 })
 
-test('完成后没看过的会话有标记，查看或全部标为已看后消失，再跑一轮会重新标记', async () => {
+test('完成后没看过的会话有标记，查看或全部标为已读后消失，再跑一轮会重新标记', async () => {
   const { context, els, listeners, saved } = loadPanel()
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
   const fresh = () => vm.runInContext('doneUnits().filter(isNew).map((unit) => unit.id).join()', context)
@@ -606,7 +598,7 @@ test('完成后没看过的会话有标记，查看或全部标为已看后消�
   vm.runInContext('state.review = null', context)
   await vm.runInContext('loadReview()', context)
   assert.equal(fresh(), 'w:orphan,s:recent,s:today')
-  assert.ok(els.head!.innerHTML.includes('<span class="tile-sub">新 3</span>'))
+  assert.ok(els.head!.innerHTML.includes('<span class="tile-sub">未读 3</span>'))
   press({ stub: 'status', status: 'done' })
   assert.equal(els.tree!.innerHTML.match(/class="new-dot"/g)?.length, 3)
 
@@ -623,12 +615,212 @@ test('完成后没看过的会话有标记，查看或全部标为已看后消�
   press({ stub: 'seenAll' })
   await settle()
   assert.equal(fresh(), '')
-  assert.ok(!els.tree!.innerHTML.includes('new-dot') && !els.head!.innerHTML.includes('全部标为已看'))
+  assert.ok(!els.tree!.innerHTML.includes('new-dot') && !els.head!.innerHTML.includes('全部标为已读'))
   vm.runInContext(`applySnapshot(board([leaf('s:later', 'session', 'done', { finishedAt: Date.now() + 5 })]))`, context)
   assert.equal(fresh(), 's:later', '之后完成的仍会标记')
 })
 
-test('会话因较新的 Worker 仍留在看板上时，过期的已看记录清掉后不会重新标记', () => {
+test('只看未读只列出没看过的，看过一条少一条，看完可关闭，离开已完成后自动关闭', async () => {
+  const { context, els, listeners, saved } = loadPanel()
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const press = (dataset: Record<string, string>) => listeners.click![0]!({ target: { closest: () => ({ dataset }) } })
+  const shown = () => [...els.tree!.innerHTML.matchAll(/data-row="([^"]+)"/g)].map((match) => match[1])
+  saved['panel.reviewed.v1'] = { since: Date.now() - 100 * 3_600_000, seen: { 's:today': Date.now(), 's:yesterday': Date.now() } }
+  vm.runInContext(`${doneBoard('Date.now()')}; globalThis.board = board; globalThis.leaf = leaf; applySnapshot(board())`, context)
+  await vm.runInContext('loadReview()', context)
+  press({ stub: 'status', status: 'done' })
+  assert.ok(els.head!.innerHTML.includes('aria-pressed="false"><i></i>只看未读<b>3</b>'))
+  assert.ok(els.head!.innerHTML.includes('共 5 条'))
+
+  els.tree!.scrollTop = 400
+  press({ stub: 'unreadOnly' })
+  assert.equal(els.tree!.scrollTop, 0)
+  assert.deepEqual(shown(), ['done:hour', 'w:orphan', 's:recent', 'done:older', 's:old'], '更早的未读也直接展开')
+  assert.ok(els.head!.innerHTML.includes('aria-pressed="true"><i></i>只看未读<b>3</b>'))
+  assert.ok(els.head!.innerHTML.includes('共 5 条'), '总数不随过滤变化')
+
+  press({ action: 'view', id: 's:recent' })
+  await settle()
+  assert.deepEqual(shown(), ['done:hour', 'w:orphan', 'done:older', 's:old'])
+  vm.runInContext(`applySnapshot(board([leaf('s:new', 'session', 'done', { finishedAt: Date.now() })]))`, context)
+  assert.ok(shown().includes('s:new'), '新完成的会出现')
+
+  press({ stub: 'seenAll' })
+  await settle()
+  assert.deepEqual(shown(), [])
+  assert.ok(els.tree!.innerHTML.includes('已完成的都看过了'))
+  assert.ok(els.head!.innerHTML.includes('data-stub="unreadOnly"') && !els.head!.innerHTML.includes('data-stub="seenAll"'))
+  press({ stub: 'unreadOnly' })
+  assert.ok(shown().includes('s:recent') && !els.head!.innerHTML.includes('data-stub="unreadOnly"'))
+
+  press({ stub: 'unreadOnly' })
+  press({ stub: 'status', status: 'done' })
+  press({ stub: 'status', status: 'done' })
+  assert.ok(shown().includes('s:recent'), '重新进入时显示全部')
+})
+
+// 搜索区是页面里的固定元素；在公用的 mock 之外补上。
+function loadSearchPanel() {
+  const panel = loadPanel()
+  const field = (id: string) => {
+    const classes = new Set<string>()
+    return { id, value: '', innerHTML: '', textContent: '', hidden: true, focus() {}, classes,
+      classList: { toggle: (name: string, on: boolean) => { on ? classes.add(name) : classes.delete(name) } } }
+  }
+  const search = { box: field('search'), query: field('search-query'), count: field('search-count'), clear: field('search-clear'), agent: field('search-agent') }
+  for (const el of Object.values(search)) (panel.els as any)[el.id] = el
+  // 元素在脚本加载时取一次，所以换上新元素后重新执行。
+  for (const name of Object.keys(panel.listeners)) delete panel.listeners[name]
+  const context: any = vm.createContext({ ...panel.context })
+  vm.runInContext(readFileSync(fileURLToPath(new URL('../panel/app.js', import.meta.url)), 'utf8'), context)
+  const fire = (type: string, event: any) => { for (const fn of panel.listeners[type] ?? []) fn(event) }
+  return {
+    ...panel, context, search, fire,
+    press: (dataset: Record<string, string>) => fire('click', { target: { closest: () => ({ dataset }) } }),
+    type: async (text: string) => {
+      search.query.value = text
+      fire('input', { target: search.query })
+      await new Promise((resolve) => setTimeout(resolve, 170))
+    },
+    choose: (agent: string) => { search.agent.value = agent; fire('change', { target: search.agent }) },
+    shown: () => [...panel.els.tree!.innerHTML.matchAll(/data-row="([^"]+)"/g)].map((match) => match[1]),
+  }
+}
+
+const searchBoard = `
+  const leaf = (id, kind, name, agent, status, children = []) => ({ id, kind, name, agent, status, canView: true, children, startedAt: 1,
+    finishedAt: status === 'done' ? Date.now() - 60_000 * Number(id.replace(/\\D/g, '')) : null })
+  const board = { generatedAt: 1, stats: {}, roots: [
+    { id: 'bot:a', kind: 'bot', name: '发布助手', status: 'working', canView: true, children: [
+      leaf('s1', 'session', '接入登录', 'claude · claude-opus-5-6', 'working', [
+        leaf('w2', 'worker', '写回调', 'codex · gpt-6', 'working'),
+        leaf('w3', 'worker', '补测试', 'pi', 'done'),
+      ]),
+      leaf('s4', 'session', '发布 2.4', 'opencode · opencode-go/claude-haiku-5-5', 'done', [leaf('w5', 'worker', '打包', 'codex · gpt-6', 'done'), leaf('w6', 'worker', '公告', 'pi', 'done')]),
+    ] },
+    { id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）', status: 'done', canView: false, children: [
+      { id: 'p', kind: 'pseudo', name: 'Demo-Shop', status: 'done', canView: false, children: [
+        leaf('s7', 'session', '优化列表', 'codex · gpt-6', 'done'),
+        leaf('w8', 'worker', '孤立任务', null, 'done'),
+      ] },
+    ] },
+  ] }
+  applySnapshot(board)
+`
+
+test('搜索匹配名称、上级、agent 与模型，多个词都要满足，结果展开且保留上级，清空后恢复折叠', async () => {
+  const { context, els, search, press, type, shown } = loadSearchPanel()
+  vm.runInContext(searchBoard, context)
+  const folded = shown()
+  assert.equal(search.box.hidden, true)
+  press({ stub: 'search' })
+  assert.equal(search.box.hidden, false)
+  assert.deepEqual(shown(), folded, '只打开搜索框不改变列表')
+  assert.equal(search.count.textContent, '')
+
+  await type('登录')
+  assert.deepEqual(shown(), ['bot:a', 's1', 'w2', 'w3'], '会话匹配时带出它的 Worker')
+  assert.equal(search.count.textContent, '3 条')
+  await type('回调')
+  assert.deepEqual(shown(), ['bot:a', 's1', 'w2'])
+  assert.equal(search.count.textContent, '1 条', '只为保留层级而显示的上级不计数')
+  await type('ｄｅｍｏ  GPT')
+  assert.deepEqual(shown(), ['pseudo:workspaces', 'p', 's7'], '不分大小写和全角半角')
+  await type('bot')
+  assert.deepEqual(shown(), [], '不匹配「直接工作区（非 Bot）」这个固定标题')
+  assert.ok(els.tree!.innerHTML.includes('没有匹配的任务'))
+  assert.ok(els.head!.innerHTML.includes('</i>2</span><span class="tile-label">运行中'), '统计始终是总数')
+
+  press({ stub: 'clearSearch' })
+  assert.equal(search.query.value, '')
+  assert.deepEqual(shown(), folded)
+})
+
+test('按 agent 筛选只看 agent 本身，数量随其他条件变化，可与状态叠加；关闭搜索清空条件', async () => {
+  const { context, search, press, type, choose, shown } = loadSearchPanel()
+  vm.runInContext(searchBoard, context)
+  const folded = shown()
+  press({ stub: 'search' })
+  const options = () => [...search.agent.innerHTML.matchAll(/>([^<]+)<\/option>/g)].map((match) => match[1])
+  assert.deepEqual(options(), ['全部 Agent', 'codex (3)', 'pi (2)', 'claude (1)', 'opencode (1)', '未识别 (1)'])
+
+  choose('claude')
+  assert.deepEqual(shown(), ['bot:a', 's1'], '用 Claude 模型的 opencode 会话不算')
+  assert.ok(search.agent.classes.has('is-active'))
+  choose('codex')
+  assert.deepEqual(shown(), ['bot:a', 's1', 'w2', 's4', 'w5', 'pseudo:workspaces', 'p', 's7'])
+  press({ stub: 'status', status: 'working' })
+  assert.deepEqual(shown(), ['bot:a', 's1', 'w2'])
+  assert.deepEqual(options(), ['全部 Agent', 'claude (1)', 'codex (1)'])
+  press({ stub: 'status', status: 'working' })
+  assert.deepEqual(shown(), ['bot:a', 's1', 'w2', 's4', 'w5', 'pseudo:workspaces', 'p', 's7'], '取消状态筛选后搜索条件仍在')
+
+  await type('没有这个')
+  assert.ok(options().includes('codex (0)'), '选中的 agent 没有结果时仍留在菜单里')
+  press({ stub: 'search' })
+  assert.equal(search.box.hidden, true)
+  assert.equal(vm.runInContext('isFiltered()', context), false)
+  assert.deepEqual(shown(), folded)
+})
+
+test('已完成列表里可叠加搜索，只因 Worker 匹配的会话直接展开；全部标为已读只标列出的', async () => {
+  const { context, els, saved, press, type, choose, shown, search } = loadSearchPanel()
+  vm.runInContext(searchBoard, context)
+  saved['panel.reviewed.v1'] = { since: Date.now() - 3_600_000, seen: {} }
+  await vm.runInContext('loadReview()', context)
+  const fresh = () => vm.runInContext('doneUnits().filter(isNew).map((unit) => unit.id).join()', context)
+  assert.equal(fresh(), 's4,s7,w8')
+  press({ stub: 'status', status: 'done' })
+  press({ stub: 'search' })
+  assert.ok(search.agent.innerHTML.includes('codex (2)'), '已完成列表按条计数')
+
+  choose('codex')
+  assert.deepEqual(shown(), ['done:hour', 's4', 'w5', 's7'])
+  assert.ok(els.tree!.innerHTML.includes('匹配 1 个 Worker'))
+  assert.equal(search.count.textContent, '2 条')
+  assert.ok(els.head!.innerHTML.includes('共 3 条') && els.head!.innerHTML.includes('只看未读<b>2</b>'))
+
+  await type('demo')
+  assert.deepEqual(shown(), ['done:hour', 's7'])
+  press({ stub: 'unreadOnly' })
+  press({ stub: 'seenAll' })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(fresh(), 's4,w8', '没列出来的仍是未读')
+  assert.ok(els.tree!.innerHTML.includes('当前只在「已完成 · 未读」里找'))
+})
+
+test('输入法组字时不搜索，Esc 先清空再关闭；菜单打开时不重建选项', async () => {
+  const { context, fire, search, press, type, shown } = loadSearchPanel()
+  vm.runInContext(searchBoard, context)
+  press({ stub: 'search' })
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 170))
+  const before = shown()
+  search.query.value = 'denglu'
+  fire('input', { target: search.query, isComposing: true })
+  await pause()
+  assert.deepEqual(shown(), before)
+  search.query.value = '登录'
+  fire('compositionend', { target: search.query })
+  await pause()
+  assert.equal(search.count.textContent, '3 条')
+
+  const key = (extra = {}) => fire('keydown', { target: search.query, key: 'Escape', preventDefault() {}, ...extra })
+  key({ isComposing: true })
+  assert.equal(search.query.value, '登录')
+  key()
+  assert.equal(search.query.value, '')
+  assert.equal(search.box.hidden, false)
+  key()
+  assert.equal(search.box.hidden, true)
+
+  press({ stub: 'search' })
+  context.document.activeElement = search.agent
+  search.agent.innerHTML = '正在选'
+  await type('登录')
+  assert.equal(search.agent.innerHTML, '正在选')
+})
+
+test('会话因较新的 Worker 仍留在看板上时，过期的已读记录清掉后不会重新标记', () => {
   const { context } = loadPanel()
   const fresh = vm.runInContext(`(() => {
     const now = Date.now()
@@ -639,7 +831,7 @@ test('会话因较新的 Worker 仍留在看板上时，过期的已看记录清
   assert.equal(fresh, 'false,true')
 })
 
-test('已看记录合并时只增不减，并清掉用不到的旧记录；保存失败会说明', async () => {
+test('已读记录合并时只增不减，并清掉用不到的旧记录；保存失败会说明', async () => {
   const { context } = loadPanel()
   const merged = JSON.parse(JSON.stringify(vm.runInContext(`(() => {
     const now = Date.now()

@@ -12,6 +12,8 @@ const SVG = {
   warn: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 14 13H2L8 2.2Z"/><path d="M8 6.2v3.2M8 11.3h.01"/></svg>',
   sun: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1"/></svg>',
   moon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"><path d="M13.4 9.6A5.7 5.7 0 0 1 6.4 2.6a5.7 5.7 0 1 0 7 7Z"/></svg>',
+  search: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/></svg>',
+  checks: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m1.8 8.6 2.9 2.9 6-6.6M7.9 11.1l.4.4 6-6.6"/></svg>',
   filter: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M2.3 3.2h11.4L9.5 8.1v4.2l-3 1.4V8.1L2.3 3.2Z"/></svg>',
 }
 
@@ -27,11 +29,17 @@ const state = {
   warnings: [],
   collapsed: new Set(),
   collapsedBeforeFilter: null,
-  /** null shows everything; 'live' is the funnel button, otherwise one status from the tiles. */
+  /** null shows everything, otherwise one status from the tiles. */
   filter: null,
   flash: null,
   /** In the finished list: branches whose fold state differs from their default, see isCollapsed(). */
   doneToggled: new Set(),
+  /** In the finished list: hide what was already looked at. Off again whenever a filter changes. */
+  unreadOnly: false,
+  /** Search on top of the filter. Closing it clears both conditions, so none can stay on unseen. */
+  searchOpen: false,
+  query: '',
+  agent: null,
   /** What the user has looked at since it finished; null until read from storage. */
   review: null,
   loaded: false,
@@ -48,6 +56,11 @@ let hostScheme = null
 let themeChosen = false
 
 const headEl = document.getElementById('head')
+const searchEl = document.getElementById('search')
+const queryEl = document.getElementById('search-query')
+const queryCountEl = document.getElementById('search-count')
+const queryClearEl = document.getElementById('search-clear')
+const agentEl = document.getElementById('search-agent')
 const warnEl = document.getElementById('warn')
 const treeEl = document.getElementById('tree')
 const footEl = document.getElementById('foot')
@@ -183,32 +196,58 @@ function findNode(id) {
   return path ? path[path.length - 1] : null
 }
 
-function isLiveNode(node) {
-  return node.status === 'working' || node.status === 'waiting' || node.status === 'blocked'
-    || node.status === 'waiting_external'
-}
-
 function matchesFilter(node, filter) {
-  if (filter === 'live') return node.kind !== 'pseudo' && isLiveNode(node)
+  if (!filter) return node.kind !== 'pseudo'
   // Same scope as count(): a container's derived status is not a task.
   if (node.kind !== 'session' && node.kind !== 'worker') return false
   return node.status === filter || (filter === 'waiting' && node.status === 'blocked')
 }
 
+const UNKNOWN_AGENT = 'agent'
+
+/** The label is `agent · model`; only the agent is offered as a choice, models are found by text. */
+function agentOf(node) {
+  return String(node.agent || '').split(' · ')[0].trim() || UNKNOWN_AGENT
+}
+
+function foldText(text) {
+  return String(text == null ? '' : text).normalize('NFKC').toLowerCase()
+}
+
+function currentSearch() {
+  return { words: foldText(state.query).split(/\s+/).filter(Boolean), agent: state.agent }
+}
+
+function isSearching(search = currentSearch()) {
+  return search.words.length > 0 || Boolean(search.agent)
+}
+
+function isFiltered() {
+  return Boolean(state.filter) || isSearching()
+}
+
+/** `names` holds the node's own name and those above it, so a session also finds its Workers. */
+function matchesSearch(node, names, search) {
+  if (search.agent && !(isTask(node) && agentOf(node) === search.agent)) return false
+  const text = `${names}\n${foldText(node.agent)}`
+  return search.words.every((word) => text.includes(word))
+}
+
 // Filter ON: keep only matching nodes, but retain any ancestor of a visible node so
 // the underlying hierarchy stays intact; branches with no matching nodes are pruned.
-function filterRoots(roots, filter = 'live') {
-  const visit = (node) => {
-    const kids = (node.children || []).map(visit).filter(Boolean)
-    if (kids.length > 0 || matchesFilter(node, filter)) {
-      // Summaries describe the whole group, not just what the filter leaves visible.
-      return node.kind === 'bot' || node.kind === 'pseudo'
-        ? { ...node, children: kids, counts: count(node) }
-        : { ...node, children: kids }
-    }
-    return null
+// `hit` tells the matches from the ancestors kept around them.
+function filterRoots(roots, filter, search, above = '') {
+  const visit = (node, trail) => {
+    const names = node.id === 'pseudo:workspaces' ? trail : `${trail}\n${foldText(node.name)}`
+    const kids = (node.children || []).map((child) => visit(child, names)).filter(Boolean)
+    const hit = matchesFilter(node, filter) && matchesSearch(node, names, search)
+    if (kids.length === 0 && !hit) return null
+    // Summaries describe the whole group, not just what the filter leaves visible.
+    return node.kind === 'bot' || node.kind === 'pseudo'
+      ? { ...node, children: kids, hit, counts: count(node) }
+      : { ...node, children: kids, hit }
   }
-  return (roots || []).map(visit).filter(Boolean)
+  return (roots || []).map((root) => visit(root, above)).filter(Boolean)
 }
 
 /**
@@ -241,12 +280,12 @@ function doneSections(now = Date.now()) {
     { id: 'done:yesterday', name: '昨天', from: yesterday },
     { id: 'done:older', name: '更早', from: -Infinity },
   ].map((section) => ({ ...section, kind: 'section', children: [] }))
-  for (const unit of doneUnits()) {
+  for (const unit of listedUnits()) {
     sections.find((section) => (unit.finishedAt || 0) >= section.from).children.push(unit)
   }
   const filled = sections.filter((section) => section.children.length > 0)
-  // Older tasks start folded, unless there is nothing else to show.
-  return filled.map((section) => ({ ...section, folded: section.id === 'done:older' && filled.length > 1 }))
+  // Older tasks start folded, unless there is nothing else to show or the list was narrowed down.
+  return filled.map((section) => ({ ...section, folded: section.id === 'done:older' && filled.length > 1 && !state.unreadOnly && !isSearching() }))
 }
 
 function isNew(node) {
@@ -259,8 +298,43 @@ function isNew(node) {
 
 function displayedRoots() {
   if (state.filter === 'done') return doneSections()
+  return shownTree()
+}
+
+function shownTree(search = currentSearch()) {
   const roots = state.snapshot.roots || []
-  return state.filter ? filterRoots(roots, state.filter) : roots
+  return state.filter || isSearching(search) ? filterRoots(roots, state.filter, search) : roots
+}
+
+/** What the finished list shows, before it is split into sections. */
+function listedUnits(search = currentSearch()) {
+  const units = state.unreadOnly ? doneUnits().filter(isNew) : doneUnits()
+  if (!isSearching(search)) return units
+  return units.map((unit) => filterRoots([unit], null, search, foldText(unit.origin))[0]).filter(Boolean)
+}
+
+/** Agents among the tasks shown, with how many each would leave; the chosen agent itself is ignored. */
+function agentCounts() {
+  const search = { ...currentSearch(), agent: null }
+  const counts = new Map()
+  const add = (agent) => counts.set(agent, (counts.get(agent) || 0) + 1)
+  if (state.filter === 'done') {
+    for (const unit of listedUnits(search)) {
+      const agents = new Set()
+      walk(unit, (node) => { if (node.hit !== false) agents.add(agentOf(node)) })
+      agents.forEach(add)
+    }
+  } else {
+    for (const root of shownTree(search)) walk(root, (node) => { if (isTask(node) && node.hit !== false) add(agentOf(node)) })
+  }
+  return counts
+}
+
+function hitCount() {
+  if (state.filter === 'done') return listedUnits().length
+  let hits = 0
+  for (const root of shownTree()) walk(root, (node) => { if (isTask(node) && node.hit !== false) hits += 1 })
+  return hits
 }
 
 /** 遍历可见任务树。状态分组按会话和 Worker 各自的状态计数，容器不计入。 */
@@ -294,7 +368,8 @@ function totalStats(roots) {
 /** Finished tasks arrive while their list is open, so there only departures from the default are kept. */
 function isCollapsed(node) {
   if (state.filter !== 'done') return state.collapsed.has(node.id)
-  const byDefault = node.unit === true || node.folded === true
+  // A session listed only for a Worker inside it opens, or the match would stay out of sight.
+  const byDefault = (node.unit === true && node.hit !== false) || node.folded === true
   return byDefault !== state.doneToggled.has(node.id)
 }
 
@@ -380,7 +455,8 @@ function subHtml(node) {
     if (node.agent) parts.push(`<span class="agent-model">${esc(node.agent)}</span>`)
     let workers = 0
     for (const child of node.children || []) walk(child, (n) => { if (n.kind === 'worker') workers += 1 })
-    if (workers > 0) parts.push(`含 ${workers} 个 Worker`)
+    // A search leaves only the matching Workers.
+    if (workers > 0) parts.push(`${node.hit === undefined ? '含' : '匹配'} ${workers} 个 Worker`)
     // One line of its own: the project comes first and stays readable when a long workspace name is cut.
     const origin = node.origin ? `<div class="unit-origin" title="${esc(node.origin)}">${esc(node.origin)}</div>` : ''
     return parts.join(' · ') + origin
@@ -465,7 +541,7 @@ function nodeHtml(node) {
   return `<div class="${nodeCls}" data-id="${esc(node.id)}"${aria}>` +
     `<div class="${rowCls}" data-row="${esc(node.id)}" tabindex="0">` +
       chev + icon(node) +
-      `<div class="label"><div class="name" title="${esc(node.name)}">${fresh ? '<span class="new-dot" role="img" aria-label="未看" title="完成后还没看过"></span>' : ''}${esc(node.name)}</div><div class="sub">${subHtml(node)}</div></div>` +
+      `<div class="label"><div class="name" title="${esc(node.name)}">${fresh ? '<span class="new-dot" role="img" aria-label="未读" title="完成后还没看过"></span>' : ''}${esc(node.name)}</div><div class="sub">${subHtml(node)}</div></div>` +
       (node.kind === 'pseudo' ? '' : `<div class="meta"><div class="meta-top">${node.unit ? '' : pill(node.status)}${timeHtml(node)}</div></div>`) +
     '</div>' + kidsHtml + '</div>'
 }
@@ -487,7 +563,7 @@ function tilesHtml(stats) {
     ? `<span class="tile-sub">最久 <span data-wait-since="${Number(since)}">${esc(fmtWait(Date.now() - since))}</span></span>`
     : ''
   const fresh = doneUnits().filter(isNew).length
-  const unseen = fresh > 0 ? `<span class="tile-sub">新 ${fresh}</span>` : ''
+  const unseen = fresh > 0 ? `<span class="tile-sub">未读 ${fresh}</span>` : ''
   return '<div class="p-tiles" role="group" aria-label="任务状态统计">' +
     tileHtml('waiting', '等你处理', stats.waiting, '需要你回答或批准的会话与 Worker', longest) +
     tileHtml('working', '运行中', stats.working, `会话 ${stats.workingSessions} · Worker ${stats.workingWorkers}（Worker 在跑时，其所属会话也计入）`) +
@@ -512,11 +588,18 @@ function todayHtml(today) {
 
 function doneBarHtml() {
   if (state.filter !== 'done') return ''
-  const units = doneUnits()
-  const fresh = units.filter(isNew).length
-  const title = '每个会话一条，其 Worker 收在里面；会话还没结束时，里面已完成的 Worker 不单独列出'
-  return `<div class="p-done"><span title="${title}">按完成时间 · 共 ${units.length} 条${fresh > 0 ? ` · 新 ${fresh}` : ''}</span>` +
-    (fresh > 0 ? '<button class="btn" type="button" data-stub="seenAll">全部标为已看</button>' : '') + '</div>'
+  // Both buttons act on what the search leaves, the total does not depend on it.
+  const fresh = listedUnits().filter(isNew).length
+  const title = '按完成时间从新到旧；每个会话一条，其 Worker 收在里面；会话还没结束时，里面已完成的 Worker 不单独列出'
+  const on = state.unreadOnly
+  // While switched on it stays available at zero, otherwise it could not be switched off.
+  const unread = fresh > 0 || on
+    ? `<button class="pill-btn is-toggle${on ? ' is-active' : ''}" type="button" data-stub="unreadOnly" title="${on ? '显示全部已完成任务' : '只看完成后还没看过的任务'}" aria-pressed="${on ? 'true' : 'false'}"><i></i>只看未读<b>${fresh}</b></button>`
+    : ''
+  const seenAll = fresh > 0
+    ? `<button class="pill-btn" type="button" data-stub="seenAll"${isSearching() ? ' title="只标记当前筛选出来的"' : ''}>${SVG.checks}全部标为已读</button>`
+    : ''
+  return `<div class="p-done"><span title="${title}">共 ${doneUnits().length} 条</span><span class="p-spacer"></span>${unread}${seenAll}</div>`
 }
 
 function themeButtonHtml() {
@@ -531,10 +614,9 @@ function headHtml(stats, roots) {
   const collapseBtn = loaded
     ? `<button class="p-iconbtn" type="button" data-stub="collapseAll" title="${title}" aria-label="${title}">${expanded ? SVG.collapse : SVG.expand}</button>`
     : ''
-  const live = state.filter === 'live'
-  const filterTitle = live ? '显示全部任务' : '只看运行中、等待中与等你处理'
-  const filterBtn = loaded
-    ? `<button class="p-iconbtn${live ? ' is-active' : ''}" type="button" data-stub="filter" title="${filterTitle}" aria-label="${filterTitle}" aria-pressed="${live ? 'true' : 'false'}">${SVG.filter}</button>`
+  const searchTitle = state.searchOpen ? '关闭搜索并清空条件' : '搜索与按 Agent 筛选'
+  const searchBtn = loaded
+    ? `<button class="p-iconbtn${state.searchOpen ? ' is-active' : ''}" type="button" data-stub="search" title="${searchTitle}" aria-label="${searchTitle}" aria-expanded="${state.searchOpen ? 'true' : 'false'}">${SVG.search}</button>`
     : ''
   return '<div class="p-head">' +
     '<div class="p-title-row">' +
@@ -542,7 +624,7 @@ function headHtml(stats, roots) {
       '<span class="p-title">运行线程</span>' +
       (state.version ? `<span class="p-version" title="插件版本 ${esc(state.version)}">v${esc(state.version)}</span>` : '') +
       (loaded ? '' : '<span class="p-count">正在读取…</span>') +
-      '<span class="p-spacer"></span>' + themeButtonHtml() + filterBtn + collapseBtn +
+      '<span class="p-spacer"></span>' + themeButtonHtml() + searchBtn + collapseBtn +
     '</div>' +
     (loaded ? tilesHtml(stats) + todayHtml(state.snapshot.stats && state.snapshot.stats.today) + doneBarHtml() : '') +
   '</div>'
@@ -569,6 +651,20 @@ function emptyHtml() {
 const STATUS_LABELS = { waiting: '等你处理', working: '运行中', waiting_external: '等待中', queued: '排队中', done: '已完成' }
 
 function emptyFilteredHtml() {
+  if (isSearching()) {
+    const scope = [STATUS_LABELS[state.filter], state.unreadOnly ? '未读' : ''].filter(Boolean).join(' · ')
+    return `<div class="empty filtered">${SVG.search}` +
+      '<div class="empty-title">没有匹配的任务</div>' +
+      `<div class="empty-sub">${scope ? `当前只在「${scope}」里找` : '换个关键词或 Agent 试试'}</div>` +
+      '<button class="pill-btn is-outline" type="button" data-stub="clearSearch">清空搜索条件</button>' +
+      '</div>'
+  }
+  if (state.filter === 'done' && state.unreadOnly) {
+    return `<div class="empty filtered">${SVG.checks}` +
+      '<div class="empty-title">已完成的都看过了</div>' +
+      '<div class="empty-sub">再点一次「只看未读」可显示全部</div>' +
+      '</div>'
+  }
   if (state.filter === 'done' && totalStats(state.snapshot.roots).done > 0) {
     return `<div class="empty filtered">${SVG.filter}` +
       '<div class="empty-title">还没有整个完成的会话</div>' +
@@ -576,11 +672,9 @@ function emptyFilteredHtml() {
       '</div>'
   }
   const label = STATUS_LABELS[state.filter]
-  const title = label ? `没有${label}的任务` : '没有运行中、等待中或等你处理的任务'
-  const sub = label ? `再点一次上方「${label}」可显示全部任务` : '关掉过滤可查看其他节点'
   return `<div class="empty filtered">${SVG.filter}` +
-    `<div class="empty-title">${title}</div>` +
-    `<div class="empty-sub">${sub}</div>` +
+    `<div class="empty-title">没有${label}的任务</div>` +
+    `<div class="empty-sub">再点一次上方「${label}」可显示全部任务</div>` +
     '</div>'
 }
 
@@ -614,7 +708,7 @@ function renderTree() {
   const active = document.activeElement
   const focusedRow = active && active.dataset ? active.dataset.row : undefined
   if (allRoots.length === 0) treeEl.innerHTML = emptyHtml()
-  else if (state.filter && roots.length === 0) treeEl.innerHTML = emptyFilteredHtml()
+  else if (isFiltered() && roots.length === 0) treeEl.innerHTML = emptyFilteredHtml()
   else treeEl.innerHTML = roots.length ? roots.map(nodeHtml).join('') : emptyHtml()
   treeEl.scrollTop = scrollTop
   if (focusedRow) {
@@ -624,8 +718,30 @@ function renderTree() {
   }
 }
 
+let shownAgents = ''
+
+function renderSearch() {
+  if (!searchEl) return
+  searchEl.hidden = !state.searchOpen
+  if (!state.searchOpen) return
+  queryCountEl.textContent = isSearching() ? `${hitCount()} 条` : ''
+  queryClearEl.hidden = !queryEl.value
+  agentEl.classList.toggle('is-active', Boolean(state.agent))
+  // Replacing the options would close the menu while it is being used.
+  if (document.activeElement === agentEl) return
+  const counts = agentCounts()
+  if (state.agent && !counts.has(state.agent)) counts.set(state.agent, 0)
+  const options = [...counts]
+    .sort((a, b) => (a[0] === UNKNOWN_AGENT) - (b[0] === UNKNOWN_AGENT) || b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([agent, tasks]) => `<option value="${esc(agent)}">${agent === UNKNOWN_AGENT ? '未识别' : esc(agent)} (${tasks})</option>`)
+  const html = `<option value="">全部 Agent</option>${options.join('')}`
+  if (html !== shownAgents) agentEl.innerHTML = shownAgents = html
+  agentEl.value = state.agent || ''
+}
+
 function renderAll() {
   renderHead()
+  renderSearch()
   renderWarn()
   renderTree()
 }
@@ -860,20 +976,63 @@ function toggleAll() {
 /** Filters are exclusive: choosing another one switches, choosing the active one shows everything. */
 function toggleFilter(filter) {
   if (!state.loaded) return
-  // The finished list is laid out differently, so a scroll position does not carry over.
-  if (state.filter === 'done' || filter === 'done') treeEl.scrollTop = 0
+  refilter(() => {
+    state.unreadOnly = false
+    state.filter = state.filter === filter ? null : filter
+  })
+}
+
+function toggleUnreadOnly() {
+  refilter(() => { state.unreadOnly = !state.unreadOnly })
+}
+
+/** Applies a change of conditions. Matches are shown unfolded; without any the earlier folds return. */
+function refilter(change) {
+  const before = isFiltered()
+  // A scroll position means nothing in the finished list or among search results, and vice versa.
+  const relaid = () => state.filter === 'done' || isSearching()
+  const wasRelaid = relaid()
+  change()
   state.doneToggled = new Set()
-  if (state.filter !== filter) {
-    // Switching between filters keeps the collapse state from before the first one.
-    if (!state.filter) state.collapsedBeforeFilter = new Set(state.collapsed)
-    state.filter = filter
+  if (wasRelaid || relaid()) treeEl.scrollTop = 0
+  if (isFiltered()) {
+    if (!before) state.collapsedBeforeFilter = state.collapsed
     state.collapsed = new Set()
-  } else {
-    state.filter = null
+  } else if (before) {
     state.collapsed = new Set(state.collapsedBeforeFilter || allBranchIds(state.snapshot.roots))
     state.collapsedBeforeFilter = null
   }
   renderAll()
+}
+
+let queryTimer = null
+
+/** A big board takes a moment to redraw, so wait for a pause in typing. */
+function queryChanged() {
+  queryClearEl.hidden = !queryEl.value
+  clearTimeout(queryTimer)
+  queryTimer = setTimeout(() => {
+    if (queryEl.value !== state.query) refilter(() => { state.query = queryEl.value })
+  }, 150)
+}
+
+function clearSearch(agentToo) {
+  clearTimeout(queryTimer)
+  queryEl.value = ''
+  refilter(() => {
+    state.query = ''
+    if (agentToo) state.agent = null
+  })
+}
+
+function toggleSearch() {
+  if (!state.loaded) return
+  state.searchOpen = !state.searchOpen
+  if (state.searchOpen) {
+    renderAll()
+    queryEl.focus()
+  } else if (state.query || state.agent || queryEl.value) clearSearch(true)
+  else renderAll()
 }
 
 function applyTheme() {
@@ -926,17 +1085,19 @@ async function saveReview() {
     state.review = mergeReview(state.review, stored)
     await window.orca.storage.set(REVIEW_KEY, state.review)
   } catch (error) {
-    showToast(`已标为已看，但没能保存：${errText(error)}`)
+    showToast(`已标为已读，但没能保存：${errText(error)}`)
   }
 }
 
 function markAllSeen() {
-  const fresh = doneUnits().filter(isNew)
+  const fresh = listedUnits().filter(isNew)
   if (fresh.length === 0) return
-  // Up to what is on screen, so a task finishing right now still shows up as new.
-  markSeen({ since: Math.max(...fresh.map((unit) => unit.finishedAt)), seen: {} })
+  // Only up to what is on screen: a task finishing right now, or one the search hides, stays unread.
+  markSeen(isSearching()
+    ? { since: 0, seen: Object.fromEntries(fresh.map((unit) => [unit.id, unit.finishedAt])) }
+    : { since: Math.max(...fresh.map((unit) => unit.finishedAt)), seen: {} })
   renderAll()
-  showToast(`已将 ${fresh.length} 条标为已看`)
+  showToast(`已将 ${fresh.length} 条标为已读`)
 }
 
 async function loadTheme() {
@@ -998,12 +1159,21 @@ function bindEvents() {
       void toggleTheme()
       return
     }
-    if (target.dataset.stub === 'filter') {
-      toggleFilter('live')
-      return
-    }
     if (target.dataset.stub === 'status') {
       toggleFilter(target.dataset.status)
+      return
+    }
+    if (target.dataset.stub === 'search') {
+      toggleSearch()
+      return
+    }
+    if (target.dataset.stub === 'clearQuery' || target.dataset.stub === 'clearSearch') {
+      clearSearch(target.dataset.stub === 'clearSearch')
+      queryEl.focus()
+      return
+    }
+    if (target.dataset.stub === 'unreadOnly') {
+      toggleUnreadOnly()
       return
     }
     if (target.dataset.stub === 'seenAll') {
@@ -1032,7 +1202,27 @@ function bindEvents() {
   document.addEventListener('mousedown', (event) => {
     if (event.detail > 1 && rowNode(event)) event.preventDefault()
   })
+  // While an input method is composing, the text is not what the user means yet.
+  document.addEventListener('input', (event) => {
+    if (queryEl && event.target === queryEl && !event.isComposing) queryChanged()
+  })
+  document.addEventListener('compositionend', (event) => {
+    if (queryEl && event.target === queryEl) queryChanged()
+  })
+  document.addEventListener('change', (event) => {
+    if (agentEl && event.target === agentEl) refilter(() => { state.agent = agentEl.value || null })
+  })
+  document.addEventListener('focusout', (event) => {
+    if (agentEl && event.target === agentEl) setTimeout(renderSearch, 0)
+  })
   document.addEventListener('keydown', (event) => {
+    if (queryEl && event.target === queryEl) {
+      if (event.key !== 'Escape' || event.isComposing) return
+      event.preventDefault()
+      if (queryEl.value) clearSearch(false)
+      else toggleSearch()
+      return
+    }
     if (!event.target || !event.target.dataset || !event.target.dataset.row) return
     const node = rowNode(event)
     if (!node) return
