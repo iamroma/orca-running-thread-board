@@ -11,6 +11,19 @@
   <div id="app">
     <div class="rtb" id="rtb">
       <div id="head"></div>
+      <!-- Never re-rendered, so a refresh cannot interrupt typing. -->
+      <div class="p-search" id="search" role="search" hidden>
+        <div class="search-box">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/></svg>
+          <input id="search-query" type="text" maxlength="100" placeholder="搜任务、Bot、项目、模型" aria-label="搜索任务" autocomplete="off" spellcheck="false">
+          <span id="search-count" role="status"></span>
+          <button id="search-clear" type="button" data-stub="clearQuery" title="清空关键词" aria-label="清空关键词" hidden><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6M9 3 3 9"/></svg></button>
+        </div>
+        <div class="search-agent">
+          <select id="search-agent" aria-label="按 Agent 筛选" title="按 Agent 筛选"></select>
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
+        </div>
+      </div>
       <div id="warn"></div>
       <div class="tree" id="tree" role="tree" aria-label="运行线程树"></div>
       <div id="foot"></div>
