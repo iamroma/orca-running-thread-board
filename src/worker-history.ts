@@ -2,7 +2,7 @@
 //
 // `worker-list` pages newest first and carries neither creator nor timestamps, so lineage takes one
 // `dispatch-show` per Worker. A finished Worker's lineage never changes: it is cached for good, and
-// the finished part can be saved outside the closing records so a restart does not re-read it.
+// the finished part can be saved so a restart does not re-read it.
 import type { OrcaCli } from './orca-cli.ts'
 import {
   asArray, errorMessage, mapLimit, parseDispatchTime, sessionOfIncarnation, str, workerIsActive,
@@ -193,7 +193,7 @@ export function createWorkerHistoryReader(options: WorkerHistoryOptions): Worker
     }
   }
 
-  // Never awaited: a slow or failing cache write must not hold up the board or closing records.
+  // Never awaited: a slow or failing cache write must not hold up the board.
   function saveCache(at: number): void {
     if (!cache || !cacheDirty || saving || at - savedAt < SAVE_INTERVAL) return
     cacheDirty = false

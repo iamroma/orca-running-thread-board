@@ -1,22 +1,11 @@
-// 看板服务：收集数据并维护短期缓存、关闭记录，处理 board.get / view / dismiss / openItem。
-// view 会切换 Orca 的会话、工作区或终端；数据收集与关闭记录不改变真实任务状态。
+// 看板服务：收集数据并维护短期缓存，处理 board.get / view / openItem。
+// view 会切换 Orca 的会话、工作区或终端；数据收集不改变真实任务状态。
 import {
   buildBoard,
   buildSnapshot,
   createBoardMemory,
-  dismissNode,
-  reviewDismissals,
   type Board,
 } from './board.ts'
-import {
-  DISMISSALS_KEY,
-  isWithinRetention,
-  LEGACY_STATE_KEY,
-  mergeLegacyDismissals,
-  parseDismissals,
-  serializeDismissals,
-  type DismissalStore,
-} from './dismissals.ts'
 import type { Collector } from './collector.ts'
 import { createLiveCollector } from './collector.ts'
 import { WORKER_CACHE_KEY } from './worker-history.ts'
@@ -30,7 +19,6 @@ import {
   type OrcaCli,
 } from './orca-cli.ts'
 import type {
-  BoardDismissResponse,
   BoardGetResponse,
   BoardOpenItemResponse,
   BoardSnapshot,
@@ -69,7 +57,6 @@ export type BoardService = {
   get(): Promise<BoardGetResponse>
   view(input: unknown): Promise<BoardViewResponse>
   openItem(input: unknown): Promise<BoardOpenItemResponse>
-  dismiss(input: unknown): Promise<BoardDismissResponse>
   dispose(): void
 }
 
@@ -121,101 +108,23 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
   })
   const opener: BoardOpener = options.opener ?? cli
 
-  // Tasks come from Orca on every refresh; only `closed` is ours to keep.
   const memory = createBoardMemory()
   let board: Board = { nodes: {}, complete: false }
-  let closed: DismissalStore = { entries: {}, legacyMergedAt: null, since: null }
-  let loaded = false
-  let loadPromise: Promise<void> | null = null
-  let loadError: string | null = null
   let lastGoodSnapshot: BoardSnapshot | null = null
   let lastWarnings: string[] = []
   let lastCollectAt = -Infinity
   let lastError: string | null = null
   let inFlight: Promise<BoardGetResponse> | null = null
-  let saveChain: Promise<void> = Promise.resolve()
-  let lastSaveError: string | null = null
-  let needsSave = false
   let disposed = false
-
-  // Until the records are read, nothing may be saved over them: a failed read is retried on the
-  // next refresh, and closings made meanwhile are kept in memory and merged in.
-  async function ensureLoaded(): Promise<void> {
-    if (loaded) return
-    if (loadPromise) return loadPromise
-    loadPromise = (async () => {
-      try {
-        const [raw, legacy] = await Promise.all([
-          options.orca.storage.get(DISMISSALS_KEY),
-          options.orca.storage.get(LEGACY_STATE_KEY),
-        ])
-        const stored = parseDismissals(raw) ?? { entries: {}, legacyMergedAt: null, since: null }
-        if (raw != null && !parseDismissals(raw)) log('关闭记录无法识别，已忽略并从旧版状态重新迁移')
-        const merged = mergeLegacyDismissals(stored, legacy)
-        const early = closed.entries
-        closed = { ...merged.store, entries: { ...merged.store.entries, ...early } }
-        if (merged.changed || Object.keys(early).length > 0) needsSave = true
-        loaded = true
-        loadError = null
-      } catch (error) {
-        const message = errorText(error)
-        if (loadError !== message) log(`读取关闭记录失败，下次刷新重试：${message}`)
-        loadError = message
-      }
-    })()
-    try {
-      await loadPromise
-    } finally {
-      loadPromise = null
-    }
-  }
-
-  function saveClosed(): Promise<void> {
-    if (!loaded) return Promise.resolve()
-    const saving = closed
-    const value = serializeDismissals(saving)
-    needsSave = true
-    saveChain = saveChain.then(async () => {
-      try {
-        await options.orca.storage.set(DISMISSALS_KEY, value)
-        lastSaveError = null
-        if (closed === saving) needsSave = false
-      } catch (error) {
-        const message = errorText(error)
-        if (lastSaveError !== message) log(`保存关闭记录失败（继续保留在内存中）：${message}`)
-        lastSaveError = message
-      }
-    })
-    return saveChain
-  }
-
-  function storageWarnings(): string[] {
-    return [
-      ...(loadError ? [`关闭记录读取失败，已关闭的任务可能暂时出现：${loadError}`] : []),
-      ...(lastSaveError ? [`关闭记录保存失败，仅在内存中生效：${lastSaveError}`] : []),
-    ]
-  }
 
   async function runRefresh(): Promise<BoardGetResponse> {
     try {
-      await ensureLoaded()
-      const observation = await collector.collect(closed.since)
+      const observation = await collector.collect()
       const at = now()
-      board = buildBoard(observation, at, memory, closed.since)
-      const review = reviewDismissals(board, closed.entries, at)
-      if (review.changed) {
-        closed = { ...closed, entries: review.dismissals }
-        needsSave = true
-      }
-      // Retention has caught up with it: from here on the 7 days alone decide.
-      if (closed.since !== null && !isWithinRetention(closed.since, at)) {
-        closed = { ...closed, since: null }
-        needsSave = true
-      }
-      if (needsSave) await saveClosed()
+      board = buildBoard(observation, at, memory)
       lastError = null
-      lastWarnings = [...(observation.warnings ?? []), ...storageWarnings()]
-      const snapshot = buildSnapshot(board, closed.entries, at)
+      lastWarnings = observation.warnings ?? []
+      const snapshot = buildSnapshot(board, at)
       lastGoodSnapshot = snapshot
       lastCollectAt = at
       return {
@@ -229,16 +138,14 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
       if (lastError !== message) log(`刷新看板数据失败：${message}`)
       lastError = message
       lastCollectAt = at
-      const snapshot = lastGoodSnapshot ?? { ...buildSnapshot(board, closed.entries, at), generatedAt: 0 }
+      const snapshot = lastGoodSnapshot ?? { ...buildSnapshot(board, at), generatedAt: 0 }
       // The panel words the failure itself, from `error` and the age of the snapshot.
-      lastWarnings = storageWarnings()
-      return { ok: false, error: message, snapshot, ...(lastWarnings.length > 0 ? { warnings: lastWarnings } : {}) }
+      return { ok: false, error: message, snapshot }
     }
   }
 
   async function get(): Promise<BoardGetResponse> {
     if (disposed) throw new Error('service disposed')
-    await ensureLoaded()
     if (inFlight) return inFlight
     const at = now()
     if (!lastError && lastGoodSnapshot && at - lastCollectAt < ttlMs) {
@@ -307,7 +214,7 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     if (!id) return { ok: false, error: '无效的节点 ID' }
     await ensureBoard()
     const node = board.nodes[id]
-    if (!node) return { ok: false, error: '找不到该节点，可能已被关闭或已结束' }
+    if (!node) return { ok: false, error: '找不到该节点，可能已超过 7 天保留期' }
     if (node.kind === 'pseudo') return { ok: false, error: '直接工作区节点不支持查看' }
 
     if (node.kind === 'bot') {
@@ -397,7 +304,7 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     if (!id) return { ok: false, error: '无效的节点 ID' }
     await ensureBoard()
     const node = board.nodes[id]
-    if (!node) return { ok: false, error: '找不到该节点，可能已被关闭或已结束' }
+    if (!node) return { ok: false, error: '找不到该节点，可能已超过 7 天保留期' }
     const target = node.waitItem
     if (!target) return { ok: false, error: '该节点没有可跳转的 Item' }
 
@@ -440,33 +347,10 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     }
   }
 
-  async function dismiss(input: unknown): Promise<BoardDismissResponse> {
-    const id = validId(input)
-    if (!id) return { ok: false, error: '无效的节点 ID' }
-    await ensureBoard()
-    const at = now()
-    const result = dismissNode(board, closed.entries, id, at)
-    if (result.error) return { ok: false, error: result.error }
-    closed = { ...closed, entries: result.dismissals }
-    needsSave = true
-    await saveClosed()
-    // Closing re-filters the board but reads nothing new, so the data keeps its age.
-    const generatedAt = lastGoodSnapshot?.generatedAt ?? 0
-    const snapshot = { ...buildSnapshot(board, closed.entries, at), generatedAt }
-    lastGoodSnapshot = snapshot
-    return {
-      ok: true,
-      message: result.message,
-      snapshot,
-      ...(storageWarnings().length > 0 ? { warnings: storageWarnings() } : {}),
-    }
-  }
-
   return {
     get,
     view,
     openItem,
-    dismiss,
     dispose() {
       disposed = true
     },

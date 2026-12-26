@@ -183,6 +183,7 @@ html:not([data-theme]) body { visibility: hidden; }
 .tile-num i { flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--tile-c); }
 .tile.t-waiting_external .tile-num i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--tile-c); }
 .tile:disabled .tile-num i { opacity: .5; }
+.tile-num.is-long { font-size: 12px; gap: 3px; }
 .tile-sub {
   max-width: 100%;
   overflow: hidden;
@@ -193,6 +194,17 @@ html:not([data-theme]) body { visibility: hidden; }
 }
 .p-today { font-size: 10.5px; color: var(--rtb-muted); font-variant-numeric: tabular-nums; }
 .p-today span { white-space: nowrap; }
+.tile.t-done .tile-sub { color: color-mix(in srgb, var(--rtb-run) 72%, var(--rtb-fg)); font-weight: 600; }
+.p-done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+  font-size: 11px;
+  color: var(--rtb-muted-strong);
+  font-variant-numeric: tabular-nums;
+}
 
 .p-warn {
   flex: 0 0 auto;
@@ -245,6 +257,9 @@ html:not([data-theme]) body { visibility: hidden; }
 }
 .node > .row.is-wait:hover { background: color-mix(in srgb, var(--rtb-wait) 19%, transparent); }
 .row.flash { animation: rowflash .95s ease-out; }
+.row { cursor: pointer; }
+.row.is-static { cursor: default; }
+.row:focus-visible { outline: 2px solid color-mix(in srgb, var(--rtb-run) 65%, transparent); outline-offset: -2px; }
 @keyframes rowflash {
   0% { box-shadow: inset 0 0 0 999px color-mix(in srgb, #3b82f6 24%, transparent); }
   100% { box-shadow: inset 0 0 0 999px transparent; }
@@ -270,6 +285,11 @@ html:not([data-theme]) body { visibility: hidden; }
 .chev:focus-visible { outline: 1px solid color-mix(in srgb, #3b82f6 70%, transparent); }
 .chev-space { flex: 0 0 16px; width: 16px; }
 .node.is-collapsed > .row .chev { transform: rotate(-90deg); }
+/* A larger target than the glyph: beside a task it is the only way to unfold with the mouse. */
+.chev { position: relative; }
+.chev::after { content: ''; position: absolute; inset: -6px; }
+/* Turned when folded, that target would reach over the icon's edge. */
+.ico { position: relative; z-index: 1; }
 
 .ico {
   flex: 0 0 22px;
@@ -437,7 +457,6 @@ html:not([data-theme]) body { visibility: hidden; }
 }
 .time.t-wait, .time.t-done { font-family: inherit; letter-spacing: 0; }
 
-.actions { display: flex; align-items: center; gap: 4px; }
 .btn {
   font: inherit;
   font-size: 10.5px;
@@ -458,16 +477,6 @@ html:not([data-theme]) body { visibility: hidden; }
   background: color-mix(in srgb, var(--rtb-fg) 8%, transparent);
   color: var(--rtb-fg);
 }
-/* Closing only hides a row, so it turns red on hover rather than looking dangerous all the time. */
-.btn-close:hover, .btn-close:focus-visible {
-  border-color: color-mix(in srgb, #ef4444 60%, transparent);
-  background: color-mix(in srgb, #ef4444 14%, transparent);
-  color: color-mix(in srgb, #ef4444 60%, var(--rtb-fg));
-}
-.row:not(.is-done) .actions { opacity: 0; transition: opacity .12s ease; }
-.row:not(.is-done):hover .actions,
-.row:not(.is-done):focus-within .actions { opacity: 1; }
-.row.is-done .actions { opacity: 1; }
 
 .children {
   margin-left: 12px;
@@ -480,6 +489,23 @@ html:not([data-theme]) body { visibility: hidden; }
   padding-bottom: 2px;
 }
 .node.is-collapsed > .children { display: none; }
+/* The finished list: time headings instead of a hierarchy, so its tasks are not indented. */
+.node.kind-section > .row { align-items: center; padding-top: 4px; padding-bottom: 4px; background: none; }
+.node.kind-section > .row:hover { background: color-mix(in srgb, var(--rtb-fg) 5%, transparent); }
+.node.kind-section > .row .name { font-size: 11.5px; font-weight: 650; color: var(--rtb-muted-strong); }
+.node.kind-section > .children { margin-left: 0; padding-left: 0; border-left: 0; }
+.unit-origin { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.section-count { margin-left: 6px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.new-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--rtb-run);
+  vertical-align: 1.5px;
+}
+.node.is-done-node > .row.is-new .name { color: var(--rtb-fg); font-weight: 600; }
 
 .p-foot {
   flex: 0 0 auto;

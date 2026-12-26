@@ -10,12 +10,11 @@ import {
   parseDispatchTime,
   workerIsActive,
 } from './collector.ts'
-import { buildBoard, buildSnapshot, createBoardMemory, dismissNode, reviewDismissals } from './board.ts'
+import { buildBoard, buildSnapshot, createBoardMemory } from './board.ts'
 import type { Observation } from './collector.ts'
-import type { Dismissals } from './dismissals.ts'
 import { BOT_QA, BOT_DEV, CHATS, WORKTREES, activeWorker, agent, dispatch, finishedWorker } from './fixtures.ts'
 
-const snapshotOf = (observation: Observation, now: number) => buildSnapshot(buildBoard(observation, now), {}, now)
+const snapshotOf = (observation: Observation, now: number) => buildSnapshot(buildBoard(observation, now), now)
 
 test('parseDispatchTime handles UTC strings, seconds and milliseconds', () => {
   assert.equal(parseDispatchTime('2026-12-22 05:00:32'), Date.parse('2026-12-22T05:00:32Z'))
@@ -729,30 +728,22 @@ test('needs_you items mark done bot/direct sessions waiting and synthesize missi
   assert.equal(snapshot.stats.waiting, 3)
 })
 
-/** Refreshes from raw input while closing records and in-process memory carry over. */
+/** Refreshes from raw input while the in-process memory carries over. */
 function player() {
   const memory = createBoardMemory()
-  let board = buildBoard({ bots: [], sessions: [], sessionMeta: {}, workers: [], warnings: [], complete: true }, 0, memory)
-  const run = {
-    closed: {} as Dismissals,
+  return {
     refresh(input: Omit<Parameters<typeof buildObservation>[0], 'bots' | 'chats' | 'worktrees' | 'workers'>) {
-      board = buildBoard(buildObservation({ bots: [BOT_DEV], chats: CHATS, worktrees: WORKTREES, workers: [], ...input }), input.now, memory)
-      run.closed = reviewDismissals(board, run.closed, input.now).dismissals
-      return buildSnapshot(board, run.closed, input.now)
-    },
-    close(id: string, now: number) {
-      run.closed = dismissNode(board, run.closed, id, now).dismissals
-      return buildSnapshot(board, run.closed, now)
+      const observation = buildObservation({ bots: [BOT_DEV], chats: CHATS, worktrees: WORKTREES, workers: [], ...input })
+      return buildSnapshot(buildBoard(observation, input.now, memory), input.now)
     },
   }
-  return run
 }
 
 const taskAgent = (state: 'working' | 'done', updatedAt: number) => [
   agent({ orcaSessionId: 'chat-task-dev', state, worktreeId: 'folder:bot-dev', title: '开发工程师', updatedAt }),
 ]
 
-test('needs_you items keep finished sessions waiting, revive closed ones and finish once resolved', () => {
+test('needs_you items keep finished sessions waiting and finish once resolved', () => {
   const needsYou = [{
     status: 'needs_you', botId: 'bot-dev', botName: '开发工程师', number: 218, title: '落地 T04',
     chatId: 'chat-task-dev', chatTitle: '需求接单：DEMO-103', updatedAt: null,
@@ -774,10 +765,8 @@ test('needs_you items keep finished sessions waiting, revive closed ones and fin
   assert.equal(snapshot.roots[0].status, 'done')
   assert.equal(snapshot.roots[0].children[0].status, 'done')
 
-  // Close the finished Bot root; a new needs_you item brings the session and its Bot back.
-  assert.deepEqual(board.close('bot:bot-dev', t0 + 11_000).roots, [])
+  // A new needs_you item makes the finished session wait again.
   snapshot = board.refresh({ now: t0 + 15_000, agents, needsYou })
-  assert.deepEqual(board.closed, {})
   assert.equal(snapshot.roots[0].status, 'working')
   assert.equal(snapshot.roots[0].children[0].status, 'waiting')
 })
@@ -1074,7 +1063,7 @@ test('in_progress items mark done sessions waiting_external, keep active work an
   assert.equal(knownChat.name, '独立验收')
 })
 
-test('in_progress items keep finished sessions 等待中, revive closed ones and resolve to done', () => {
+test('in_progress items keep finished sessions 等待中 and resolve to done', () => {
   const inProgressItem = {
     status: 'in_progress', botId: 'bot-dev', botName: '开发工程师', number: 227,
     title: '修复登录流程异常（DEMO-104）', chatId: 'chat-task-dev',
@@ -1112,15 +1101,10 @@ test('in_progress items keep finished sessions 等待中, revive closed ones and
   snapshot = board.refresh({ now: t0 + 10_000, agents })
   assert.equal(snapshot.roots[0].status, 'done')
 
-  // A closed finished session revives when the in_progress item reappears.
-  assert.deepEqual(board.close('bot:bot-dev', t0 + 10_100).roots, [])
+  // The finished session waits again when the in_progress item reappears.
   snapshot = board.refresh({ now: t0 + 15_000, agents, botItems: [inProgressItem] })
-  assert.deepEqual(board.closed, {})
   assert.equal(snapshot.roots[0].children[0].status, 'waiting_external')
 
-  // A closed waiting session revives when its item changes to a new one, not before.
-  board.close('session:chat-task-dev', t0 + 15_100)
-  assert.deepEqual(board.refresh({ now: t0 + 16_000, agents, botItems: [inProgressItem] }).roots, [])
   snapshot = board.refresh({ now: t0 + 20_000, agents, botItems: [{ ...inProgressItem, number: 228, title: '后续 Item' }] })
   assert.equal(snapshot.roots[0].children[0].waitNote, '等待中 Item #228')
 })

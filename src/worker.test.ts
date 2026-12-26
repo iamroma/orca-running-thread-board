@@ -3,7 +3,7 @@ import { assert, test } from 'orca/testing'
 import { activateWith, deactivate } from './worker.ts'
 import { makeObservation, observedBot, observedSession, observedWorker } from './fixtures.ts'
 
-test('worker registers board handlers and answers get/view/dismiss through them', async () => {
+test('worker registers board handlers and answers get/view through them', async () => {
   const handlers = new Map<string, (input?: any, context?: any) => Promise<any>>()
   const storageData: Record<string, any> = {}
   const storage = {
@@ -65,11 +65,10 @@ test('worker registers board handlers and answers get/view/dismiss through them'
     log: () => {},
   })
 
-  assert.deepEqual([...handlers.keys()].sort(), ['board.dismiss', 'board.get', 'board.openItem', 'board.view'])
+  assert.deepEqual([...handlers.keys()].sort(), ['board.get', 'board.openItem', 'board.view'])
   const get = handlers.get('board.get')!
   const view = handlers.get('board.view')!
   const openItem = handlers.get('board.openItem')!
-  const dismiss = handlers.get('board.dismiss')!
 
   const first = await get()
   assert.match(first.version, /^\d+\.\d+\.\d+/)
@@ -84,22 +83,10 @@ test('worker registers board handlers and answers get/view/dismiss through them'
     params: { chatId: 'sess-1', botName: '开发工程师', focus: true },
   })
 
-  const hiddenActive = await dismiss({ id: 'worker:w1' })
-  assert.equal(hiddenActive.ok, true)
-  assert.ok((hiddenActive.message ?? '').includes('已从看板隐藏'))
-  assert.equal(hiddenActive.snapshot?.roots[0].children[0].children.length, 0)
-  assert.ok(storageData['board.dismissed.v1'].closed.worker.w1)
-
   now += 5_000
   const finished = await get()
   assert.equal(finished.ok, true)
   assert.equal(finished.snapshot.roots[0].status, 'done')
-
-  const hidden = await dismiss({ id: 'session:sess-1' })
-  assert.equal(hidden.ok, true)
-  assert.deepEqual(hidden.snapshot?.roots, [])
-  assert.ok(storageData['board.dismissed.v1'].closed.session['sess-1'])
-  assert.ok(storageData['board.dismissed.v1'].closed.worker.w1)
 
   const bad = await view({ id: 'session:nope' })
   assert.equal(bad.ok, false)
@@ -109,7 +96,7 @@ test('worker registers board handlers and answers get/view/dismiss through them'
   assert.equal(missingItem.ok, false)
   assert.ok((missingItem.error ?? '').includes('没有可跳转'))
 
-  assert.equal(storageData['board.state.v1'], undefined)
+  assert.deepEqual(storageData, {})
 
   deactivate()
 })

@@ -1,5 +1,4 @@
-// Headless panel checks with a tiny DOM mock: verify dismissible close buttons
-// on every status and waiting_external filter/pill rendering.
+// Headless panel checks with a tiny DOM mock: rows, filters, times, the finished list and themes.
 import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -36,7 +35,7 @@ function loadPanel(options: { storedTheme?: unknown; hostScheme?: string; storag
       orca: {
         on: (event: string, fn: (payload: any) => void) => { (listeners[event] ||= []).push(fn) },
         storage: {
-          get: async () => options.storedTheme ?? null,
+          get: async (key: string) => key === 'panel.theme.v1' ? options.storedTheme ?? null : saved[key] ?? null,
           set: async (key: string, value: unknown) => {
             if (options.storageFails) throw new Error('磁盘已满')
             saved[key] = value
@@ -89,7 +88,7 @@ test('Bot 也显示运行中 / 等待中 / 等你处理汇总，零值也保留'
   const result = vm.runInContext(`(() => {
     const bot = {
       id: 'bot:active', kind: 'bot', name: '活跃 Bot', status: 'working',
-      canView: true, canDismiss: true, children: [
+      canView: true, children: [
         { kind: 'session', status: 'working', children: [{ kind: 'worker', status: 'working' }] },
         { kind: 'session', status: 'waiting_external' },
         { kind: 'session', status: 'waiting' },
@@ -98,7 +97,7 @@ test('Bot 也显示运行中 / 等待中 / 等你处理汇总，零值也保留'
     }
     const idle = {
       id: 'bot:idle', kind: 'bot', name: '空闲 Bot', status: 'done',
-      canView: true, canDismiss: true, children: [{ kind: 'session', status: 'done' }],
+      canView: true, children: [{ kind: 'session', status: 'done' }],
     }
     return { bot: subHtml(bot), idle: subHtml(idle), row: nodeHtml(bot) }
   })()`, context)
@@ -106,7 +105,7 @@ test('Bot 也显示运行中 / 等待中 / 等你处理汇总，零值也保留'
   assert.ok((result.bot as string).includes('运行中 2 · 等待中 1 · 等你处理 1'))
   assert.ok((result.idle as string).includes('运行中 0 · 等待中 0 · 等你处理 0'))
   assert.ok(!(result.idle as string).includes('全部会话已完成'), '已完成 Bot 不再显示 Bot · 全部会话已完成')
-  assert.ok((result.row as string).includes('data-action="view"') && (result.row as string).includes('data-action="close"'))
+  assert.ok((result.row as string).includes('data-action="view"'), 'Bot 头像可点')
 })
 
 test('面板首次加载默认全部折叠，点击全部展开按钮才展开', () => {
@@ -117,17 +116,17 @@ test('面板首次加载默认全部折叠，点击全部展开按钮才展开',
       stats: { liveSessions: 2, runningWorkers: 1, queuedWorkers: 0, waiting: 0, waitingExternal: 0 },
       roots: [
         {
-          id: 'bot:bot-a', kind: 'bot', name: 'Bot A', status: 'working', canView: true, canDismiss: true,
+          id: 'bot:bot-a', kind: 'bot', name: 'Bot A', status: 'working', canView: true,
           children: [{
-            id: 'session:s1', kind: 'session', name: 'S1', status: 'working', canView: true, canDismiss: true,
-            children: [{ id: 'worker:w1', kind: 'worker', name: 'W1', status: 'working', canView: true, canDismiss: true, children: [] }],
+            id: 'session:s1', kind: 'session', name: 'S1', status: 'working', canView: true,
+            children: [{ id: 'worker:w1', kind: 'worker', name: 'W1', status: 'working', canView: true, children: [] }],
           }],
         },
         {
-          id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）', status: 'working', canView: false, canDismiss: false,
+          id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）', status: 'working', canView: false,
           children: [{
-            id: 'pseudo:workspace:id:ws1', kind: 'pseudo', name: 'ws1', status: 'working', canView: false, canDismiss: false,
-            children: [{ id: 'session:s2', kind: 'session', name: 'S2', status: 'working', canView: true, canDismiss: true, children: [] }],
+            id: 'pseudo:workspace:id:ws1', kind: 'pseudo', name: 'ws1', status: 'working', canView: false,
+            children: [{ id: 'session:s2', kind: 'session', name: 'S2', status: 'working', canView: true, children: [] }],
           }],
         },
       ],
@@ -145,7 +144,7 @@ test('面板首次加载默认全部折叠，点击全部展开按钮才展开',
   assert.ok((result.headExpanded as string).includes('title="全部折叠"'))
 })
 
-test('panel renders a close button for every dismissible status and keeps pseudo non-dismissible', () => {
+test('任务行可聚焦且没有行尾按钮；只有 Bot 头像是按钮', () => {
   const { context } = loadPanel()
   const result = vm.runInContext(`(() => {
     const statuses = ['working', 'waiting', 'waiting_external', 'queued', 'done']
@@ -158,39 +157,35 @@ test('panel renders a close button for every dismissible status and keeps pseudo
         status,
         waitNote: status === 'waiting_external' ? '等待中 Item #222' : null,
         canView: true,
-        canDismiss: true,
         children: [],
       })
     }
     const pseudo = nodeHtml({
       id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）',
-      status: 'working', canView: false, canDismiss: false, children: [],
+      status: 'working', canView: false, children: [],
     })
     const bot = nodeHtml({
       id: 'bot:root', kind: 'bot', name: 'Bot', status: 'working',
-      canView: true, canDismiss: true, children: [],
+      canView: true, children: [],
     })
     return { rendered, pseudo, bot, holdPill: pill('waiting_external'), liveHold: isLiveNode({ status: 'waiting_external' }) }
   })()`, context)
 
   for (const status of ['working', 'waiting', 'waiting_external', 'queued', 'done']) {
     const html = result.rendered[status] as string
-    assert.ok(html.includes('data-action="view"'), `view button missing for ${status}`)
-    assert.ok(html.includes('data-action="close"'), `close button missing for ${status}`)
-    assert.ok(html.includes('>关闭</button>'), `close label missing for ${status}`)
+    assert.ok(html.includes('tabindex="0"') && !html.includes('<button'), `unexpected button for ${status}`)
   }
   assert.ok((result.rendered.working as string).includes(' is-run'), 'working rows must deepen the type tint with is-run')
   for (const status of ['waiting', 'waiting_external', 'queued', 'done']) {
     assert.ok(!(result.rendered[status] as string).includes('is-run'), `${status} rows must not use the running tint`)
   }
-  assert.ok(result.bot.includes('data-action="close"'), 'Bot root close button missing')
-  assert.ok(!result.pseudo.includes('data-action="close"'), 'pseudo root must stay non-dismissible')
+  assert.ok(result.bot.includes('data-action="view"'))
   assert.ok(!result.pseudo.includes('data-action="view"'), 'pseudo root must stay non-viewable')
   assert.ok(result.liveHold, 'waiting_external must be in the live filter set')
   assert.ok(result.holdPill.includes('等待中') && result.holdPill.includes('pill hold'))
 })
 
-test('panel snapshot renders waiting_external note/filter/tiles and active close actions', () => {
+test('panel snapshot renders waiting_external note/filter/tiles and every row', () => {
   const { context, els } = loadPanel()
   const html = vm.runInContext(`(() => {
     applySnapshot({
@@ -198,13 +193,13 @@ test('panel snapshot renders waiting_external note/filter/tiles and active close
       stats: { liveSessions: 3, runningWorkers: 1, queuedWorkers: 1, waiting: 0, waitingExternal: 1 },
       roots: [{
         id: 'bot:root', kind: 'bot', name: 'Bot', status: 'working', createdAt: 1,
-        canView: true, canDismiss: true,
+        canView: true,
         children: [
-          { id: 'session:work', kind: 'session', name: '工作中', status: 'working', createdAt: 2, canView: true, canDismiss: true, children: [] },
-          { id: 'session:ext', kind: 'session', name: 'bug处理：DEMO-102', status: 'waiting_external', waitNote: '等待中 Item #222 · 租约占用', createdAt: 3, canView: true, canDismiss: true, children: [
-            { id: 'worker:q', kind: 'worker', name: '排队', status: 'queued', createdAt: 4, canView: true, canDismiss: true, children: [] },
+          { id: 'session:work', kind: 'session', name: '工作中', status: 'working', createdAt: 2, canView: true, children: [] },
+          { id: 'session:ext', kind: 'session', name: 'bug处理：DEMO-102', status: 'waiting_external', waitNote: '等待中 Item #222 · 租约占用', createdAt: 3, canView: true, children: [
+            { id: 'worker:q', kind: 'worker', name: '排队', status: 'queued', createdAt: 4, canView: true, children: [] },
           ] },
-          { id: 'session:done', kind: 'session', name: '已完成', status: 'done', createdAt: 5, canView: true, canDismiss: true, children: [] },
+          { id: 'session:done', kind: 'session', name: '已完成', status: 'done', createdAt: 5, canView: true, children: [] },
         ],
       }],
     })
@@ -212,14 +207,17 @@ test('panel snapshot renders waiting_external note/filter/tiles and active close
       { id: 'session:ext', status: 'waiting_external', children: [] },
       { id: 'session:done', status: 'done', children: [] },
     ] }])
-    return { tree: treeEl.innerHTML, head: headEl.innerHTML, filtered }
+    const folded = treeEl.innerHTML
+    toggleAll()
+    return { folded, tree: treeEl.innerHTML, head: headEl.innerHTML, filtered }
   })()`, context)
   const tree = html.tree as string
-  assert.ok(tree.includes('data-action="close" data-id="session:work"'), 'active session close missing in DOM')
-  assert.ok(tree.includes('data-action="close" data-id="worker:q"'), 'queued worker close missing in DOM')
-  assert.ok(tree.includes('data-action="close" data-id="session:ext"'), 'waiting_external close missing in DOM')
-  assert.ok(tree.includes('data-action="close" data-id="session:done"'), 'done close missing in DOM')
-  assert.ok(tree.includes('data-action="close" data-id="bot:root"'), 'active Bot close missing in DOM')
+  assert.ok(!html.folded.includes('session:work'), 'folded branches are not built')
+  assert.ok(tree.includes('data-row="session:work"'))
+  assert.ok(tree.includes('data-row="worker:q"'))
+  assert.ok(tree.includes('data-row="session:ext"'))
+  assert.ok(tree.includes('data-row="session:done"'))
+  assert.ok(tree.includes('data-action="view" data-id="bot:root"'))
   assert.ok(tree.includes('wait-note wait-hold'))
   assert.ok(tree.includes('等待中 Item #222'))
   assert.ok(!tree.includes('is-wait'), 'waiting_external must not use amber is-wait row class')
@@ -227,7 +225,6 @@ test('panel snapshot renders waiting_external note/filter/tiles and active close
   assert.ok(html.head.includes('只看运行中、等待中与等你处理'))
   assert.equal(html.filtered.length, 1)
   assert.equal(JSON.stringify(html.filtered[0].children.map((child: any) => child.id)), JSON.stringify(['session:ext']))
-  assert.ok(els.tree.innerHTML.includes('close'))
 })
 
 test('行尾时间：运行计时、已等多久、何时完成，准确时间在悬停提示里', () => {
@@ -270,52 +267,61 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const clickTheme = (panel: ReturnType<typeof loadPanel>) =>
   panel.listeners.click[0]({ target: { closest: () => ({ dataset: { stub: 'theme' } }) } })
 
-test('点图标等于查看，双击的第二下不重复打开', async () => {
+test('点任务整行打开，点分组整行展开；行内按钮、双击的第二下和拖选文字不触发', async () => {
   const { context, listeners, requests } = loadPanel()
-  const html = JSON.parse(JSON.stringify(vm.runInContext(`(() => {
-    const row = (kind, extra) => nodeHtml({ id: kind + ':1', kind, name: '名称', status: 'working', canView: true, canDismiss: true, children: [], ...extra })
-    applySnapshot({ generatedAt: 1, stats: {}, roots: [{ id: 'session:1', kind: 'session', name: '名称', status: 'working', canView: true, canDismiss: true, children: [] }] })
-    return { bot: row('bot'), session: row('session'), worker: row('worker'), pseudo: row('pseudo'), fixed: row('session', { canView: false }) }
-  })()`, context)))
-  for (const kind of ['bot', 'session', 'worker']) {
-    assert.match(html[kind], new RegExp(`<button class="ico ico-btn [^>]*data-action="view" data-id="${kind}:1"`))
-  }
-  assert.ok(!html.pseudo.includes('ico-btn'), '分组没有可查看的对象')
-  assert.ok(!html.fixed.includes('ico-btn'))
-
-  const iconButton = { dataset: { action: 'view', id: 'session:1' } }
-  for (const detail of [1, 2]) listeners.click![0]!({ detail, target: { closest: () => iconButton } })
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.deepEqual(requests.filter((r) => r.name === 'board.view').map((r) => r.input.id), ['session:1'])
-})
-
-test('双击整行展开或收起，按钮、图标和没有下级的行不响应', () => {
-  const { context, listeners } = loadPanel()
   vm.runInContext(`applySnapshot({ generatedAt: 1, stats: {}, roots: [{
-    id: 'bot:a', kind: 'bot', name: 'A', status: 'working', canView: true, canDismiss: true,
-    children: [{ id: 'session:leaf', kind: 'session', name: 'S', status: 'working', canView: true, canDismiss: true, children: [] }],
+    id: 'bot:a', kind: 'bot', name: 'A', status: 'working', canView: true, children: [
+      { id: 'session:s', kind: 'session', name: 'S', status: 'working', canView: true, children: [
+        { id: 'worker:w', kind: 'worker', name: 'W', status: 'working', canView: true, children: [] },
+      ] },
+      { id: 'session:fixed', kind: 'session', name: 'F', status: 'working', canView: false, children: [] },
+    ],
   }] })`, context)
   const collapsed = () => vm.runInContext('[...state.collapsed].join()', context)
-  // 双击落在行内文字，或行内的按钮上。
-  const on = (row: string, onButton = false) => {
+  const opened = () => requests.filter((r) => r.name === 'board.view').splice(0).map((r) => r.input.id).join()
+  const target = (row: string, button?: Record<string, string>) => ({
+    dataset: button ? {} : { row },
+    closest: (selector: string) => {
+      if (selector === '[data-row]') return { dataset: { row } }
+      return button ? { dataset: button } : null
+    },
+  })
+  const click = (row: string, options: { detail?: number; button?: Record<string, string> } = {}) =>
+    listeners.click![0]!({ detail: options.detail ?? 1, target: target(row, options.button) })
+  const press = (row: string, key: string) => {
     let prevented = false
-    const event = {
-      detail: 2,
-      preventDefault: () => { prevented = true },
-      target: { closest: (selector: string) => selector === '[data-row]' ? { dataset: { row } } : onButton ? {} : null },
-    }
-    listeners.mousedown![0]!(event)
-    listeners.dblclick![0]!(event)
+    listeners.keydown![0]!({ key, target: target(row), preventDefault: () => { prevented = true } })
     return prevented
   }
-  assert.equal(collapsed(), 'bot:a')
-  assert.equal(on('bot:a'), true, '双击时不选中文字')
+
+  assert.equal(collapsed(), 'bot:a,session:s')
+  click('bot:a')
+  click('bot:a', { detail: 2 })
+  assert.equal(collapsed(), 'session:s', '习惯双击分组也只展开一次')
+  assert.equal(opened(), '')
+
+  click('session:s')
+  click('session:s', { detail: 2 })
+  click('session:fixed')
+  assert.equal(opened(), 'session:s')
+  assert.equal(collapsed(), 'session:s', '点任务不会展开它')
+  click('session:s', { button: { toggle: 'session:s' } })
   assert.equal(collapsed(), '')
-  assert.equal(on('session:leaf'), false)
-  assert.equal(on('bot:a', true), false)
+  click('bot:a', { button: { action: 'view', id: 'bot:a' } })
+  assert.equal(opened(), 'session:s,bot:a', '点头像打开 Bot')
   assert.equal(collapsed(), '')
-  on('bot:a')
-  assert.equal(collapsed(), 'bot:a')
+
+  context.window.getSelection = () => ({ isCollapsed: false })
+  click('worker:w')
+  assert.equal(opened(), 'session:s,bot:a')
+  context.window.getSelection = () => ({ isCollapsed: true })
+
+  assert.equal(press('worker:w', 'Enter'), true)
+  assert.equal(opened(), 'session:s,bot:a,worker:w')
+  assert.equal(press('session:s', 'ArrowRight'), false, '已展开')
+  assert.equal(press('session:s', 'ArrowLeft'), true)
+  assert.equal(collapsed(), 'session:s')
+  assert.equal(press('session:s', 'a'), false)
 })
 
 test('标题旁显示插件版本，未知时不显示', () => {
@@ -367,12 +373,12 @@ test('主题沿用上次选择；Orca 为深色时默认仍是浅色；无效值
 test('状态统计互不重叠，点击只看该状态，再点一次恢复折叠', () => {
   const { context, els, listeners } = loadPanel()
   vm.runInContext(`
-    const leaf = (id, kind, status, extra) => ({ id, kind, name: id, status, canView: true, canDismiss: true, children: [], ...extra })
+    const leaf = (id, kind, status, extra) => ({ id, kind, name: id, status, canView: true, children: [], ...extra })
     applySnapshot({
       generatedAt: 1,
       stats: { today: { workers: 12, sessions: 3, workerMedianSec: 372, partial: false } },
       roots: [{
-        id: 'bot:a', kind: 'bot', name: 'A', status: 'working', canView: true, canDismiss: true,
+        id: 'bot:a', kind: 'bot', name: 'A', status: 'working', canView: true,
         children: [
           leaf('s:run', 'session', 'working', { children: [
             leaf('w:run', 'worker', 'working'),
@@ -405,12 +411,12 @@ test('状态统计互不重叠，点击只看该状态，再点一次恢复折�
   press({ stub: 'status', status: 'queued' })
   assert.deepEqual(shown(), ['bot:a', 's:run', 'w:queue'])
   press({ stub: 'status', status: 'done' })
-  assert.deepEqual(shown(), ['bot:a', 's:done'])
+  assert.deepEqual(shown(), ['done:older', 's:done'], 'finished tasks are listed by time, not as a tree')
   press({ stub: 'filter' })
   assert.deepEqual(shown(), ['bot:a', 's:run', 'w:run', 'w:wait', 's:wait'])
   press({ stub: 'status', status: 'waiting' })
   press({ stub: 'status', status: 'waiting' })
-  assert.ok(shown().includes('s:done'))
+  assert.deepEqual(shown(), ['bot:a'])
   assert.equal(collapsed(), before, 'collapse state from before the first filter must come back')
 })
 
@@ -420,7 +426,7 @@ test('筛选中的状态清零后仍可取消；历史不完整时标出下限',
     const snapshot = (status) => ({
       generatedAt: 1,
       stats: { today: { workers: 4, sessions: 1, workerMedianSec: null, partial: true } },
-      roots: [{ id: 's', kind: 'session', name: 'S', status, canView: true, canDismiss: true, children: [] }],
+      roots: [{ id: 's', kind: 'session', name: 'S', status, canView: true, children: [] }],
     })
     applySnapshot(snapshot('waiting'))
     toggleFilter('waiting')
@@ -439,25 +445,25 @@ test('panel bolds agent/model text, keeps other sub parts plain and colors actio
     const session = nodeHtml({
       id: 'session:a', kind: 'session', name: '任务', status: 'working',
       agent: 'pi · easyrouter-agent/deepseek-v4.1-flash', where: 'Home Chat',
-      canView: true, canDismiss: true, children: [],
+      canView: true, children: [],
     })
     const worker = nodeHtml({
       id: 'worker:a', kind: 'worker', name: '子任务', status: 'working',
-      agent: 'pi · gpt-5', canView: true, canDismiss: true, children: [],
+      agent: 'pi · gpt-5', canView: true, children: [],
     })
     const agentOnly = nodeHtml({
       id: 'session:b', kind: 'session', name: '等待', status: 'waiting',
       agent: 'opencode', where: 'Bot 会话', waitNote: '等你处理 Item #1',
-      canView: true, canDismiss: true, children: [],
+      canView: true, children: [],
     })
     const direct = nodeHtml({
       id: 'session:c', kind: 'session', name: '直接', status: 'done',
       agent: 'claude · claude-opus-5-5', where: '工作区',
-      canView: true, canDismiss: true, children: [],
+      canView: true, children: [],
     })
     const escaped = nodeHtml({
       id: 'worker:x', kind: 'worker', name: 'x', status: 'working',
-      agent: '<img src=x onerror=1>', canView: true, canDismiss: true, children: [],
+      agent: '<img src=x onerror=1>', canView: true, children: [],
     })
     return { session, worker, agentOnly, direct, escaped }
   })()`, context)
@@ -470,9 +476,6 @@ test('panel bolds agent/model text, keeps other sub parts plain and colors actio
   assert.ok(result.agentOnly.includes('<span class="agent-model">opencode</span>'))
   assert.ok(result.agentOnly.includes('wait-note') && result.agentOnly.includes('等你处理 Item #1'))
   assert.ok(result.direct.includes('<span class="agent-model">claude · claude-opus-5-5</span>'))
-  assert.ok(result.direct.includes('data-action="view"') && result.direct.includes('data-action="close"'))
-  assert.ok(result.session.includes('class="btn btn-view"'))
-  assert.ok(result.session.includes('class="btn btn-close"'))
   assert.ok(!result.escaped.includes('<img'), 'agent label must stay escaped')
   assert.ok(result.escaped.includes('&lt;img src=x onerror=1&gt;'))
 })
@@ -484,11 +487,11 @@ test('panel links the concrete Item #N in wait notes and opens its session + sid
       id: 'session:item', kind: 'session', name: 'SDLC v3 流程复盘与优化建议', status: 'waiting_external',
       waitNote: '等待中 Item #199 · Batch A–E 已全部装 live',
       waitItem: { botId: 'bot-dev', number: 199 },
-      canView: true, canDismiss: true, children: [],
+      canView: true, children: [],
     }),
     plain: nodeHtml({
       id: 'session:plain', kind: 'session', name: '普通等待', status: 'waiting',
-      waitNote: '等你处理 Item #300', canView: true, canDismiss: true, children: [],
+      waitNote: '等你处理 Item #300', canView: true, children: [],
     }),
   }))()`, context)
   assert.ok(html.held.includes('class="wait-item-link"'), 'Item #N must render as a clickable link')
@@ -504,7 +507,7 @@ test('panel links the concrete Item #N in wait notes and opens its session + sid
       id: 'session:item', kind: 'session', name: 'SDLC v3 流程复盘与优化建议', status: 'waiting_external',
       waitNote: '等待中 Item #199 · Batch A–E 已全部装 live',
       waitItem: { botId: 'bot-dev', number: 199 }, createdAt: 1,
-      canView: true, canDismiss: true, children: [],
+      canView: true, children: [],
     }],
   })`, context)
 
@@ -517,3 +520,139 @@ test('panel links the concrete Item #N in wait notes and opens its session + sid
   assert.ok(!requests.some((r) => r.name === 'board.view'), 'item click must not call board.view')
 })
 
+
+// 完成列表的共用数据：时间均相对 at 计算。
+const doneBoard = (at: string) => `
+  const leaf = (id, kind, status, extra) => ({ id, kind, name: id, status, canView: true, children: [], ...extra })
+  const ago = (hours) => (${at}) - hours * 3_600_000
+  const board = (extra = []) => ({ generatedAt: 1, stats: {}, roots: [
+    { id: 'bot:a', kind: 'bot', name: '发布助手', status: 'working', canView: true, children: [
+      leaf('s:old', 'session', 'done', { finishedAt: ago(72) }),
+      leaf('s:today', 'session', 'done', { finishedAt: ago(3) }),
+      leaf('s:run', 'session', 'working', { children: [leaf('w:inside', 'worker', 'done', { finishedAt: ago(0.1) })] }),
+      leaf('s:recent', 'session', 'done', { agent: 'Codex', finishedAt: ago(0.5), children: [
+        leaf('w:1', 'worker', 'done', { children: [leaf('w:2', 'worker', 'done')] }),
+      ] }),
+      ...extra,
+    ] },
+    { id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）', status: 'done', canView: false, children: [
+      { id: 'pseudo:project:p', kind: 'pseudo', name: 'demo-shop', status: 'done', canView: false, children: [
+        { id: 'pseudo:workspace:x', kind: 'pseudo', name: '优化列表', status: 'done', canView: false, children: [
+          leaf('s:yesterday', 'session', 'done', { finishedAt: ago(20) }),
+        ] },
+      ] },
+      { id: 'pseudo:workspace:folder', kind: 'pseudo', name: '文件夹', status: 'done', canView: false, children: [
+        leaf('w:orphan', 'worker', 'done', { finishedAt: ago(0.2) }),
+      ] },
+    ] },
+  ] })
+`
+
+test('已完成按完成时间从新到旧分段，每个会话一条并注明来源', () => {
+  const { context } = loadPanel()
+  const result = JSON.parse(JSON.stringify(vm.runInContext(`(() => {
+    ${doneBoard('new Date(2026, 0, 10, 12).getTime()')}
+    state.snapshot = board()
+    return doneSections(ago(0)).map((s) => [s.name, s.children.map((u) => u.id + '@' + u.origin)])
+  })()`, context)))
+  assert.deepEqual(result, [
+    ['最近 1 小时', ['w:orphan@文件夹', 's:recent@发布助手']],
+    ['今天', ['s:today@发布助手']],
+    ['昨天', ['s:yesterday@demo-shop › 优化列表']],
+    ['更早', ['s:old@发布助手']],
+  ], '进行中会话里的 Worker 不单独列出')
+})
+
+test('已完成列表默认收起更早和会话内的 Worker，新完成的不会自动展开', () => {
+  const { context, els, listeners } = loadPanel()
+  vm.runInContext(`${doneBoard('Date.now()')}; globalThis.board = board; globalThis.leaf = leaf; applySnapshot(board())`, context)
+  const press = (dataset: Record<string, string>) => listeners.click![0]!({ target: { closest: () => ({ dataset }) } })
+  const shown = () => [...els.tree!.innerHTML.matchAll(/data-row="([^"]+)"/g)].map((match) => match[1])
+  els.tree!.scrollTop = 400
+  press({ stub: 'status', status: 'done' })
+  assert.equal(els.tree!.scrollTop, 0)
+  assert.ok(shown().includes('done:older') && !shown().includes('s:old'))
+  assert.ok(shown().includes('s:recent') && !shown().includes('w:1'))
+  assert.ok(els.tree!.innerHTML.includes('<span class="agent-model">Codex</span> · 含 2 个 Worker<div class="unit-origin" title="发布助手">发布助手</div>'))
+
+  press({ toggle: 's:recent' })
+  assert.ok(shown().includes('w:1') && shown().includes('w:2'))
+  vm.runInContext(`applySnapshot(board([leaf('s:new', 'session', 'done', { finishedAt: Date.now(), children: [leaf('w:new', 'worker', 'done')] })]))`, context)
+  assert.ok(shown().includes('s:new') && !shown().includes('w:new'))
+  assert.ok(shown().includes('w:1'), '手动展开的保持展开')
+
+  press({ stub: 'collapseAll' })
+  assert.ok(shown().every((id) => id!.startsWith('done:')))
+  press({ stub: 'collapseAll' })
+  assert.ok(shown().includes('s:old') && shown().includes('w:new'))
+  press({ stub: 'status', status: 'done' })
+  assert.deepEqual(shown(), ['bot:a', 'pseudo:workspaces'], '恢复原来的折叠状态')
+  vm.runInContext('state.collapsed = new Set(); renderAll()', context)
+  assert.deepEqual(shown(), ['bot:a', 's:old', 's:today', 's:run', 'w:inside', 's:recent', 'w:1', 'w:2', 's:new', 'w:new',
+    'pseudo:workspaces', 'pseudo:project:p', 'pseudo:workspace:x', 's:yesterday', 'pseudo:workspace:folder', 'w:orphan'], '其他视图仍是树')
+})
+
+test('完成后没看过的会话有标记，查看或全部标为已看后消失，再跑一轮会重新标记', async () => {
+  const { context, els, listeners, saved } = loadPanel()
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const fresh = () => vm.runInContext('doneUnits().filter(isNew).map((unit) => unit.id).join()', context)
+  const press = (dataset: Record<string, string>) => listeners.click![0]!({ target: { closest: () => ({ dataset }) } })
+  vm.runInContext(`${doneBoard('Date.now()')}; globalThis.board = board; globalThis.leaf = leaf; applySnapshot(board())`, context)
+  assert.equal(fresh(), '', '读到记录前不标记')
+  await vm.runInContext('loadReview()', context)
+  assert.equal(fresh(), '', '首次使用时，已有的完成任务都算看过')
+
+  saved['panel.reviewed.v1'] = { since: Date.now() - 4 * 3_600_000, seen: {} }
+  vm.runInContext('state.review = null', context)
+  await vm.runInContext('loadReview()', context)
+  assert.equal(fresh(), 'w:orphan,s:recent,s:today')
+  assert.ok(els.head!.innerHTML.includes('<span class="tile-sub">新 3</span>'))
+  press({ stub: 'status', status: 'done' })
+  assert.equal(els.tree!.innerHTML.match(/class="new-dot"/g)?.length, 3)
+
+  press({ action: 'view', id: 's:recent' })
+  await settle()
+  assert.equal(fresh(), 'w:orphan,s:today')
+  assert.ok((saved['panel.reviewed.v1'] as any).seen['s:recent'] > 0)
+
+  // 看过之后又跑了一轮。
+  vm.runInContext(`applySnapshot(board([leaf('s:again', 'session', 'done', { finishedAt: Date.now() })]))
+    state.review.seen['s:again'] = Date.now() - 60_000`, context)
+  assert.equal(fresh(), 's:again,w:orphan,s:today')
+
+  press({ stub: 'seenAll' })
+  await settle()
+  assert.equal(fresh(), '')
+  assert.ok(!els.tree!.innerHTML.includes('new-dot') && !els.head!.innerHTML.includes('全部标为已看'))
+  vm.runInContext(`applySnapshot(board([leaf('s:later', 'session', 'done', { finishedAt: Date.now() + 5 })]))`, context)
+  assert.equal(fresh(), 's:later', '之后完成的仍会标记')
+})
+
+test('会话因较新的 Worker 仍留在看板上时，过期的已看记录清掉后不会重新标记', () => {
+  const { context } = loadPanel()
+  const fresh = vm.runInContext(`(() => {
+    const now = Date.now()
+    const day = 86_400_000
+    state.review = { since: now - 20 * day, seen: {} }
+    return [9, 6].map((days) => isNew({ id: 's', kind: 'session', status: 'done', finishedAt: now - days * day })).join()
+  })()`, context)
+  assert.equal(fresh, 'false,true')
+})
+
+test('已看记录合并时只增不减，并清掉用不到的旧记录；保存失败会说明', async () => {
+  const { context } = loadPanel()
+  const merged = JSON.parse(JSON.stringify(vm.runInContext(`(() => {
+    const now = Date.now()
+    const merged = mergeReview(
+      { since: now - 5000, seen: { a: now - 100, covered: now - 6000 } },
+      { since: now - 9000, seen: { a: now - 300, b: now - 200 } },
+    )
+    return { since: now - merged.since, a: now - merged.seen.a, ids: Object.keys(merged.seen).sort(), odd: [parseReview('light'), parseReview({ seen: {} })] }
+  })()`, context)))
+  assert.deepEqual(merged, { since: 5000, a: 100, ids: ['a', 'b'], odd: [null, null] })
+
+  const failing = loadPanel({ storageFails: true })
+  vm.runInContext('markSeen({ since: 1, seen: {} })', failing.context)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.ok((failing.els.toast as any).textContent.includes('没能保存'))
+})
