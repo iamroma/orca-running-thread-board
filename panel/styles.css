@@ -210,6 +210,21 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
   font-variant-numeric: tabular-nums;
 }
 
+.p-views { display: flex; gap: 14px; }
+.p-views button {
+  padding: 2px 0 3px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--rtb-muted-strong);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.p-views button:hover { color: var(--rtb-fg); }
+.p-views button.is-active { border-bottom-color: var(--rtb-run); color: var(--rtb-fg); font-weight: 650; }
+.p-views button:focus-visible { outline: 1px solid var(--rtb-run); outline-offset: 2px; }
 .p-range { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--rtb-fg) 6%, transparent); }
 .p-range button {
   height: 22px;
@@ -552,7 +567,7 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
   letter-spacing: -.02em;
   white-space: nowrap;
 }
-.time.t-wait, .time.t-done { font-family: inherit; letter-spacing: 0; }
+.time.t-wait, .time.t-done, .time.t-open { font-family: inherit; letter-spacing: 0; }
 
 .children {
   margin-left: 12px;

@@ -966,6 +966,83 @@ test('输入法组字时不搜索，Esc 先清空再关闭；菜单打开时不�
   assert.equal(search.agent.innerHTML, '正在选')
 })
 
+const openedBoard = `
+  const ago = (hours) => Date.now() - hours * 3_600_000
+  const leaf = (id, kind, status, extra) => ({ id, kind, name: id, status, canView: true, children: [], startedAt: ago(50), ...extra })
+  const board = { generatedAt: 1, stats: {}, roots: [
+    { id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）', status: 'done', canView: false, children: [
+      { id: 'p', kind: 'pseudo', name: 'demo', status: 'done', canView: false, children: [leaf('s:direct', 'session', 'done', { finishedAt: ago(60) })] },
+    ] },
+    { id: 'bot:a', kind: 'bot', name: '发布助手', status: 'working', canView: true, children: [
+      leaf('s:run', 'session', 'working', { agent: 'codex · gpt-6', children: [leaf('w:1', 'worker', 'done', { agent: 'pi', finishedAt: ago(1) })] }),
+      leaf('s:item', 'session', 'waiting', { waitNote: '等你处理 Item #12', waitItem: { botId: 'b', number: 12 } }),
+      leaf('s:never', 'session', 'done', { finishedAt: ago(1) }),
+    ] },
+  ] }
+`
+
+test('最近打开：从看板点开的任务平铺，最近打开的在前，重复打开只留一条，记录会保存', async () => {
+  const { context, els, saved, press, type, choose, shown } = loadSearchPanel()
+  vm.runInContext(`${openedBoard}; applySnapshot(board)`, context)
+  const open = async (dataset: Record<string, string>) => {
+    press(dataset)
+    for (let i = 0; i < 4; i += 1) await settle()
+    vm.runInContext('Date.now = ((at) => () => at)(Date.now() + 60_000)', context)
+  }
+  press({ stub: 'status', status: 'recent' })
+  assert.ok(els.head!.innerHTML.includes('data-range="yesterday"'))
+  press({ stub: 'recentView', view: 'opened' })
+  assert.deepEqual(shown(), [])
+  assert.ok(els.tree!.innerHTML.includes('还没有从看板打开过任务'))
+  assert.ok(!els.head!.innerHTML.includes('p-range'), '这个列表不分时间范围')
+
+  for (const id of ['s:direct', 'w:1', 's:run', 'bot:a']) await open({ action: 'view', id })
+  await open({ action: 'open-item', id: 's:item' })
+  await open({ action: 'view', id: 's:direct' })
+  assert.deepEqual(shown(), ['s:direct', 's:item', 's:run', 'w:1'], '点 Bot 头像不算打开任务')
+  assert.deepEqual(Object.keys(saved['panel.opened.v1'] as object), ['s:direct', 's:item', 's:run', 'w:1'])
+  const html = els.tree!.innerHTML
+  assert.ok(html.includes('title="发布助手 › s:run">') && html.includes('title="demo">'), '注明所属 Bot、会话或项目')
+  assert.ok(html.includes('运行中</span>') && html.includes('data-action="open-item" data-id="s:item"'), '写明现在的状态和等待原因')
+  assert.ok(/t-open" data-mode="open"[^>]*>1 分钟前打开</.test(html))
+
+  press({ stub: 'search' })
+  await type('发布助手')
+  assert.deepEqual(shown(), ['s:item', 's:run', 'w:1'])
+  choose('pi')
+  assert.deepEqual(shown(), ['w:1'])
+  await type('没有这个')
+  assert.ok(els.tree!.innerHTML.includes('当前只在「最近活跃 · 最近打开」里找'))
+  press({ stub: 'search' })
+  press({ stub: 'recentView', view: 'activity' })
+  assert.ok(shown().includes('bot:a') && !els.tree!.innerHTML.includes('t-open'))
+})
+
+test('打开记录：与其他窗口合并、只留最近 50 条、忽略无效内容；打开后又完成的才标未读；失败不记，保存失败会说明', async () => {
+  const { context, els, saved } = loadPanel()
+  const now = Date.now()
+  saved['panel.opened.v1'] = { 'w:1': now - 2 * 3_600_000, bad: 'x', ...Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`old:${i}`, now - (100 + i) * 3_600_000])) }
+  vm.runInContext(`${openedBoard}; state.review = { since: ago(5), seen: {} }; state.filter = 'recent'; state.recentView = 'opened'; applySnapshot(board)`, context)
+  await vm.runInContext('loadOpened()', context)
+  assert.ok(els.tree!.innerHTML.includes('data-row="w:1"') && els.tree!.innerHTML.includes('new-dot'), '打开之后才完成，算未读')
+  await vm.runInContext("handleView('w:1')", context)
+  await settle()
+  assert.ok(!els.tree!.innerHTML.includes('new-dot'))
+  const ids = Object.keys(saved['panel.opened.v1'] as object)
+  assert.equal(ids.length, 50)
+  assert.ok(ids[0] === 'w:1' && ids.includes('old:48') && !ids.includes('old:49') && !ids.includes('bad'))
+
+  await vm.runInContext("window.orca.plugin.request = async () => ({ ok: false, error: '打开失败' }); handleView('s:run')", context)
+  assert.ok(!els.tree!.innerHTML.includes('data-row="s:run"'))
+
+  const failing = loadPanel({ storageFails: true })
+  vm.runInContext(`${openedBoard}; applySnapshot(board)`, failing.context)
+  await vm.runInContext("handleView('s:run')", failing.context)
+  await settle()
+  assert.ok((failing.els.toast as any).textContent.includes('没能记到「最近打开」'))
+  assert.equal(vm.runInContext("fmtFinished(new Date(2026, 0, 9, 15, 20).getTime(), new Date(2026, 0, 10, 12).getTime()) + '|' + timeText('open', new Date(2026, 0, 9, 15, 20).getTime(), new Date(2026, 0, 10, 12).getTime())", context), '昨天 15:20|昨天 15:20 打开')
+})
+
 test('会话因较新的 Worker 仍留在看板上时，过期的已读记录清掉后不会重新标记', () => {
   const { context } = loadPanel()
   const fresh = vm.runInContext(`(() => {

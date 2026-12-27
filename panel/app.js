@@ -38,6 +38,10 @@ const state = {
   listToggled: new Set(),
   /** How far back 最近活跃 looks; a key of RANGES, not kept when the panel closes. */
   range: 'yesterday',
+  /** What 最近活跃 lists: `activity` of the tasks, or those `opened` from this board. Not kept either. */
+  recentView: 'activity',
+  /** Task id -> when it was last opened from this board. */
+  opened: {},
   /** In the finished list: hide what was already looked at. Off again whenever a filter changes. */
   unreadOnly: false,
   /** Search on top of the filter. Closing it clears both conditions, so none can stay on unseen. */
@@ -54,6 +58,8 @@ const state = {
 const THEME_KEY = 'panel.theme.v1'
 const LANG_KEY = 'panel.lang.v1'
 const REVIEW_KEY = 'panel.reviewed.v1'
+const OPENED_KEY = 'panel.opened.v1'
+const OPENED_KEEP = 50
 /** Finished tasks stay on the board for 7 days, so older marks can never matter again. */
 const REVIEW_KEEP_MS = 8 * 86_400_000
 /** Orca's own scheme, which decides whether its theme colours fit the panel's. */
@@ -149,6 +155,10 @@ function fmtFinished(at, now) {
 
 function timeText(mode, at, now) {
   if (mode === 'done') return fmtFinished(at, now)
+  if (mode === 'open') {
+    const ago = fmtFinished(at, now)
+    return tr(`${ago}${/\d$/.test(ago) ? ' ' : ''}打开`, `opened ${ago}`)
+  }
   return mode === 'wait' ? `${tr('已等', 'for')} ${fmtWaited(now - at)}` : fmtElapsed(now - at)
 }
 
@@ -172,6 +182,12 @@ function timeHtml(node) {
     title = mode === 'wait' ? tr(`${stamp} 开始等待`, `Waiting since ${stamp}`) : tr(`${stamp} 开始运行`, `Running since ${stamp}`)
   }
   return `<span class="time t-${mode}" data-mode="${mode}" data-at="${at}" title="${title}">${timeText(mode, at, Date.now())}</span>`
+}
+
+function openedHtml(node) {
+  if (!node.openedAt) return ''
+  const stamp = fmtStamp(node.openedAt, true)
+  return `<span class="time t-open" data-mode="open" data-at="${node.openedAt}" title="${tr(`${stamp} 从看板打开`, `Opened from this board ${stamp}`)}">${timeText('open', node.openedAt, Date.now())}</span>`
 }
 
 function short(s, n) {
@@ -315,9 +331,13 @@ function filterRoots(roots, filter, search, above = '') {
   return (roots || []).map((root) => visit(root, above)).filter(Boolean)
 }
 
-/** Finished and waiting tasks are listed by time; the other views keep the hierarchy. */
+function isOpenedView() {
+  return state.filter === 'recent' && state.recentView === 'opened'
+}
+
+/** Finished, waiting and opened tasks are listed by time; the other views keep the hierarchy. */
 function isListView() {
-  return state.filter === 'done' || state.filter === 'waiting_external'
+  return state.filter === 'done' || state.filter === 'waiting_external' || isOpenedView()
 }
 
 /** Views whose rows come and go by themselves, so they have default folds of their own. */
@@ -354,6 +374,19 @@ function waitUnits() {
   return unitsOf('waiting_external')
     .map((unit) => ({ ...unit, children: [] }))
     .sort((a, b) => (a.startedAt || Infinity) - (b.startedAt || Infinity) || 0)
+}
+
+/** What the user opened from this board, last opened first. A Worker also names the session it belongs to. */
+function openedUnits() {
+  const units = []
+  const visit = (node, origin) => {
+    const openedAt = isTask(node) ? state.opened[node.id] : 0
+    if (openedAt) units.push({ ...node, unit: true, children: [], origin: origin.join(' › '), openedAt })
+    const path = node.id === 'pseudo:workspaces' ? origin : [...origin, node.name]
+    for (const child of node.children || []) visit(child, path)
+  }
+  for (const root of state.snapshot.roots || []) visit(root, [])
+  return units.sort((a, b) => b.openedAt - a.openedAt)
 }
 
 /** The waiting list: longest wait first, so what may have been forgotten comes up on top. */
@@ -400,6 +433,7 @@ function isNew(node) {
 function displayedRoots() {
   if (state.filter === 'done') return doneSections()
   if (state.filter === 'waiting_external') return waitSections()
+  if (isOpenedView()) return listedUnits()
   return shownTree()
 }
 
@@ -410,9 +444,9 @@ function shownTree(search = currentSearch()) {
   return state.filter === 'recent' ? byActivity(kept) : kept
 }
 
-/** What a list view shows, before it is split into sections. */
+/** What a list view shows, before any split into sections. */
 function listedUnits(search = currentSearch()) {
-  const all = state.filter === 'waiting_external' ? waitUnits() : doneUnits()
+  const all = isOpenedView() ? openedUnits() : state.filter === 'waiting_external' ? waitUnits() : doneUnits()
   const units = state.unreadOnly ? all.filter(isNew) : all
   if (!isSearching(search)) return units
   return units.map((unit) => filterRoots([unit], null, search, foldText(unit.origin))[0]).filter(Boolean)
@@ -570,7 +604,7 @@ function subHtml(node) {
     const status = s.liveSessions > 0 ? `<div>${kindTag('bot', 'Bot')} · ${tr(`${s.liveSessions} 个会话在跑`, plural(s.liveSessions, 'open session'))}</div>` : ''
     return `${status}<div class="workspace-summary">${groupSummary(s)}</div>`
   }
-  if (node.unit && node.status === 'waiting_external') return waitUnitSubHtml(node)
+  if (node.unit && state.filter === 'waiting_external') return waitUnitSubHtml(node)
   if (node.unit) {
     const parts = [kindTag(node.kind, node.kind === 'session' ? tr('会话', 'Session') : 'Worker')]
     if (node.agent) parts.push(`<span class="agent-model">${esc(node.agent)}</span>`)
@@ -581,7 +615,8 @@ function subHtml(node) {
       : tr(`匹配 ${workers} 个 Worker`, plural(workers, 'matching Worker')))
     // One line of its own: the project comes first and stays readable when a long workspace name is cut.
     const origin = node.origin ? `<div class="unit-origin" title="${esc(node.origin)}">${esc(node.origin)}</div>` : ''
-    return parts.join(' · ') + origin
+    const note = node.waitNote ? `<div class="unit-wait" title="${esc(node.waitNote)}">${waitNoteInnerHtml(node)}</div>` : ''
+    return parts.join(' · ') + note + origin
   }
   if (node.kind === 'session') {
     const agentLabel = typeof node.agent === 'string' ? node.agent.trim() : ''
@@ -644,7 +679,8 @@ function nodeHtml(node) {
   const kids = node.children || []
   const hasKids = kids.length > 0
   const collapsed = isCollapsed(node)
-  const fresh = (node.unit || node.kind === 'session') && isNew(node)
+  // Read marks are kept per listed task, so a Worker inside a session has none: having opened it counts too.
+  const fresh = (node.unit || node.kind === 'session') && isNew(node) && !(node.openedAt >= node.finishedAt)
   const done = node.status === 'done'
   const isRunning = node.status === 'working'
   const isWait = node.status === 'waiting' || node.status === 'blocked'
@@ -667,7 +703,7 @@ function nodeHtml(node) {
     `<div class="${rowCls}" data-row="${esc(node.id)}" tabindex="0">` +
       chev + icon(node) +
       `<div class="label"><div class="name" title="${esc(node.name)}">${fresh ? `<span class="new-dot" role="img" aria-label="${tr('未读', 'Unread')}" title="${tr('完成后还没看过', 'Not looked at since it was done')}"></span>` : ''}${esc(node.name)}</div><div class="sub">${subHtml(node)}</div></div>` +
-      (node.kind === 'pseudo' ? '' : `<div class="meta"><div class="meta-top">${node.unit ? '' : pill(node.status)}${timeHtml(node)}</div></div>`) +
+      (node.kind === 'pseudo' ? '' : `<div class="meta"><div class="meta-top">${node.unit && !node.openedAt ? '' : pill(node.status)}${timeHtml(node)}</div>${openedHtml(node)}</div>`) +
     '</div>' + kidsHtml + '</div>'
 }
 
@@ -732,13 +768,24 @@ function doneBarHtml() {
   return `<div class="p-done"><span title="${title}">${tr(`共 ${doneUnits().length} 条`, `${doneUnits().length} in total`)}</span><span class="p-spacer"></span>${unread}${seenAll}</div>`
 }
 
+const RECENT_VIEWS = {
+  activity: { get label() { return tr('任务动态', 'Activity') }, get title() { return tr('最近有活动的任务，按树形展示', 'Tasks active lately, as a tree') } },
+  opened: { get label() { return tr('最近打开', 'Recently opened') }, get title() { return tr('你从看板打开过的任务，最近打开的在前；直接在 Orca 里切换的不会记录', 'Tasks you opened from this board, last opened first; switching inside Orca itself is not recorded') } },
+}
+
 function recentBarHtml() {
   if (state.filter !== 'recent') return ''
+  const views = Object.keys(RECENT_VIEWS).map((view) => {
+    const on = view === state.recentView
+    return `<button class="${on ? 'is-active' : ''}" type="button" data-stub="recentView" data-view="${view}" title="${RECENT_VIEWS[view].title}" aria-pressed="${on ? 'true' : 'false'}">${RECENT_VIEWS[view].label}</button>`
+  })
+  const viewsHtml = `<div class="p-views" role="group" aria-label="${tr('最近活跃的内容', 'What to list')}">${views.join('')}</div>`
+  if (isOpenedView()) return viewsHtml
   const choices = Object.keys(RANGES).map((range) => {
     const on = range === state.range
     return `<button class="${on ? 'is-active' : ''}" type="button" data-stub="range" data-range="${range}" aria-pressed="${on ? 'true' : 'false'}">${RANGES[range].label}</button>`
   })
-  return `<div class="p-range" role="group" aria-label="${tr('最近活跃的时间范围', 'How far back to look')}">${choices.join('')}</div>`
+  return `${viewsHtml}<div class="p-range" role="group" aria-label="${tr('最近活跃的时间范围', 'How far back to look')}">${choices.join('')}</div>`
 }
 
 function themeButtonHtml() {
@@ -804,7 +851,7 @@ const NONE_ENGLISH = { waiting: 'Nothing needs you', working: 'No running tasks'
 
 function emptyFilteredHtml() {
   if (isSearching()) {
-    const scope = [STATUS_LABELS[state.filter], state.unreadOnly ? tr('未读', 'Unread') : '', state.filter === 'recent' ? RANGES[state.range].label : ''].filter(Boolean).join(' · ')
+    const scope = [STATUS_LABELS[state.filter], state.unreadOnly ? tr('未读', 'Unread') : '', state.filter === 'recent' ? (isOpenedView() ? RECENT_VIEWS.opened : RANGES[state.range]).label : ''].filter(Boolean).join(' · ')
     return `<div class="empty filtered">${SVG.search}` +
       `<div class="empty-title">${tr('没有匹配的任务', 'No matching tasks')}</div>` +
       `<div class="empty-sub">${scope ? tr(`当前只在「${scope}」里找`, `Only looked in “${scope}”`) : tr('换个关键词或 Agent 试试', 'Try another keyword or agent')}</div>` +
@@ -822,6 +869,12 @@ function emptyFilteredHtml() {
     return `<div class="empty filtered">${SVG.filter}` +
       `<div class="empty-title">${tr('还没有整个完成的会话', 'No session is completely done yet')}</div>` +
       `<div class="empty-sub">${tr('已完成的 Worker 所属会话仍在进行；再点一次上方「已完成」可显示全部任务', 'The done Workers belong to sessions still going. Click “Done” above again to show all tasks')}</div>` +
+      '</div>'
+  }
+  if (isOpenedView()) {
+    return `<div class="empty filtered">${SVG.empty}` +
+      `<div class="empty-title">${tr('还没有从看板打开过任务', 'Nothing opened from this board yet')}</div>` +
+      `<div class="empty-sub">${tr('在看板里点一个任务打开它，就会记在这里；直接在 Orca 里切换的不会记录', 'Click a task here to open it and it is listed; switching inside Orca itself is not recorded')}</div>` +
       '</div>'
   }
   if (state.filter === 'recent') {
@@ -1069,6 +1122,7 @@ function startPollingNow() {
   }
   stopTimer()
   void loadReview()
+  void loadOpened()
   void pollOnce()
 }
 
@@ -1082,6 +1136,7 @@ async function handleView(id) {
     const result = await request('board.view', { id })
     if (result && result.ok) {
       expandAncestors(id)
+      if (isTask(node)) markOpened(id)
       if (doneUnits().some((unit) => unit.id === id && isNew(unit))) markSeen({ since: 0, seen: { [id]: Date.now() } })
       flashRow(id)
       showToast(workerText(result.message) || fallbackOpenMessage(node))
@@ -1104,6 +1159,7 @@ async function handleOpenItem(id) {
     const result = await request('board.openItem', { id })
     if (result && result.ok) {
       expandAncestors(id)
+      markOpened(id)
       flashRow(id)
       showToast(workerText(result.message) || tr('已在 Orca 中打开对应会话与 Item', 'Opened its session and Item in Orca'))
       void refreshBoard()
@@ -1153,6 +1209,11 @@ function chooseRange(range) {
   state.range = range
   treeEl.scrollTop = 0
   renderAll()
+}
+
+function chooseRecentView(view) {
+  if (!Object.hasOwn(RECENT_VIEWS, view) || view === state.recentView) return
+  refilter(() => { state.recentView = view })
 }
 
 function toggleUnreadOnly() {
@@ -1259,6 +1320,41 @@ async function saveReview() {
     await window.orca.storage.set(REVIEW_KEY, state.review)
   } catch (error) {
     showToast(`${tr('已标为已读，但没能保存：', 'Marked as read, but not saved: ')}${errText(error)}`)
+  }
+}
+
+function parseOpened(value) {
+  const entries = value && typeof value === 'object' ? Object.entries(value) : []
+  return Object.fromEntries(entries.filter(([, at]) => Number.isFinite(at)))
+}
+
+/** The later time wins, so windows sharing the storage keep each other's; only the last few are kept. */
+function mergeOpened(a, b) {
+  const merged = { ...a }
+  for (const [id, at] of Object.entries(b)) merged[id] = Math.max(at, merged[id] || 0)
+  return Object.fromEntries(Object.entries(merged).sort((x, y) => y[1] - x[1]).slice(0, OPENED_KEEP))
+}
+
+async function loadOpened() {
+  try {
+    state.opened = mergeOpened(state.opened, parseOpened(await window.orca.storage.get(OPENED_KEY)))
+  } catch {
+    // Retried when the panel is shown again.
+  }
+  if (state.loaded && isOpenedView()) renderAll()
+}
+
+function markOpened(id) {
+  state.opened = mergeOpened(state.opened, { [id]: Date.now() })
+  void saveOpened()
+}
+
+async function saveOpened() {
+  try {
+    state.opened = mergeOpened(state.opened, parseOpened(await window.orca.storage.get(OPENED_KEY)))
+    await window.orca.storage.set(OPENED_KEY, state.opened)
+  } catch (error) {
+    showToast(`${tr('已打开，但没能记到「最近打开」：', 'Opened, but not saved to “Recently opened”: ')}${errText(error)}`)
   }
 }
 
@@ -1398,6 +1494,10 @@ function bindEvents() {
         state.unreadOnly = false
         state.filter = null
       })
+      return
+    }
+    if (target.dataset.stub === 'recentView') {
+      chooseRecentView(target.dataset.view)
       return
     }
     if (target.dataset.stub === 'range') {
