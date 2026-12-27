@@ -1,7 +1,8 @@
 // The panel's language. Chinese is what the code is written in; English stands next to it in tr().
 // The worker only speaks Chinese, so its texts are translated here, when they are shown.
 const LANGS = ['zh', 'en']
-const i18n = { lang: 'zh' }
+/** Until the user chooses: the system's first language, Chinese of any region or else English. */
+const i18n = { lang: /^zh\b/i.test(navigator.language) ? 'zh' : 'en' }
 
 function tr(zh, en) {
   return i18n.lang === 'en' ? en : zh
