@@ -4,8 +4,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
-function loadPanel(options: { storedTheme?: unknown; hostScheme?: string; storageFails?: boolean; asOpened?: boolean } = {}) {
-  const source = readFileSync(fileURLToPath(new URL('../panel/app.js', import.meta.url)), 'utf8')
+function loadPanel(options: { storedTheme?: unknown; storedLang?: unknown; hostScheme?: string; storageFails?: boolean; asOpened?: boolean } = {}) {
   const makeEl = () => ({
     innerHTML: '',
     scrollTop: 0,
@@ -35,7 +34,10 @@ function loadPanel(options: { storedTheme?: unknown; hostScheme?: string; storag
       orca: {
         on: (event: string, fn: (payload: any) => void) => { (listeners[event] ||= []).push(fn) },
         storage: {
-          get: async (key: string) => key === 'panel.theme.v1' ? options.storedTheme ?? null : saved[key] ?? null,
+          get: async (key: string) => {
+            if (key === 'panel.theme.v1') return options.storedTheme ?? null
+            return saved[key] ?? (key === 'panel.lang.v1' ? options.storedLang : null) ?? null
+          },
           set: async (key: string, value: unknown) => {
             if (options.storageFails) throw new Error('磁盘已满')
             saved[key] = value
@@ -60,7 +62,10 @@ function loadPanel(options: { storedTheme?: unknown; hostScheme?: string; storag
     },
   }
   vm.createContext(context)
-  vm.runInContext(source, context, { filename: 'panel/app.js' })
+  for (const file of ['i18n.js', 'app.js']) {
+    const source = readFileSync(fileURLToPath(new URL(`../panel/${file}`, import.meta.url)), 'utf8')
+    vm.runInContext(source, context, { filename: `panel/${file}` })
+  }
   // 面板打开时选中「最近活跃」；多数测试从完整的树开始。
   if (!options.asOpened) vm.runInContext('state.filter = null', context)
   return { context, els, listeners, requests, root, saved }
@@ -987,4 +992,136 @@ test('已读记录合并时只增不减，并清掉用不到的旧记录；保�
   vm.runInContext('markSeen({ since: 1, seen: {} })', failing.context)
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.ok((failing.els.toast as any).textContent.includes('没能保存'))
+})
+
+const CHINESE = /[\u4e00-\u9fff「」（），：；。]/
+const clickLang = (panel: ReturnType<typeof loadPanel>) =>
+  panel.listeners.click![0]!({ target: { closest: () => ({ dataset: { stub: 'lang' } }) } })
+
+test('语言：点按钮切换并保存，下次打开沿用；存储值无效时用中文', async () => {
+  const panel = loadPanel()
+  await settle()
+  const head = () => panel.els.head!.innerHTML
+  vm.runInContext('applySnapshot({ generatedAt: 1, stats: {}, roots: [] })', panel.context)
+  assert.ok(head().includes('title="切换到英文"') && head().includes('>EN</button>'))
+  assert.ok(head().indexOf('data-stub="lang"') < head().indexOf('data-stub="theme"'))
+  clickLang(panel)
+  await settle()
+  assert.ok(head().includes('>Threads</span>') && head().includes('title="Switch to Chinese"'))
+  assert.ok(panel.els.foot!.innerHTML.includes('Read-only'))
+  assert.equal(panel.saved['panel.lang.v1'], 'en')
+  clickLang(panel)
+  await settle()
+  assert.ok(head().includes('运行线程'))
+  assert.equal(panel.saved['panel.lang.v1'], 'zh')
+
+  const reopened = loadPanel({ storedLang: 'en' })
+  await settle()
+  assert.ok(reopened.els.head!.innerHTML.includes('>Threads</span>'))
+  const invalid = loadPanel({ storedLang: 'fr' })
+  await settle()
+  assert.ok(invalid.els.head!.innerHTML.includes('运行线程'))
+
+  const early = loadPanel({ storedLang: 'zh' })
+  clickLang(early)
+  await settle()
+  assert.ok(early.els.head!.innerHTML.includes('>Threads</span>'), '读取完成前的点击优先')
+
+  const failing = loadPanel({ storageFails: true })
+  await settle()
+  clickLang(failing)
+  await settle()
+  assert.ok(failing.els.head!.innerHTML.includes('>Threads</span>'))
+  assert.equal((failing.els.toast as any).textContent, 'Language switched, but not saved: 磁盘已满')
+})
+
+test('英文界面各视图不残留中文，用户自己的名称不变，切换即时生效', async () => {
+  const panel = loadPanel()
+  await settle()
+  const views = vm.runInContext(`(() => {
+    const now = Date.now()
+    const task = (id, status, more) => ({ id, kind: 'session', name: 'T ' + id, status, startedAt: now - 9e6, canView: true, children: [], where: 'Bot 会话', agent: 'claude · opus', ...more })
+    applyGetResponse({ ok: false, error: 'Orca CLI 超过 5000ms 未响应', warnings: ['工作区列表 读取失败，使用缓存：Orca CLI 输出过大'], version: '1.0.0', snapshot: {
+      generatedAt: now, stats: { today: { workers: 1, sessions: 2, workerMedianSec: 300, partial: true } }, roots: [
+        { id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）', status: 'working', canView: false, children: [
+          { id: 'pseudo:workspace:x', kind: 'pseudo', name: '工作区', status: 'working', canView: false, children: [
+            task('session:12345678-9', 'working', { name: '会话 12345678', where: 'workspace · 工作区', agent: null, children: [
+              { id: 'worker:q', kind: 'worker', name: 'Q', status: 'queued', canView: true, children: [] },
+              { id: 'worker:d', kind: 'worker', name: 'D', status: 'done', finishedAt: now - 5e6, durationSec: 90, canView: true, children: [] },
+            ] }),
+          ] },
+        ] },
+        { id: 'bot:b', kind: 'bot', name: 'B', status: 'waiting', canView: true, children: [
+          task('session:w', 'waiting', { waitNote: '等你处理 Item #5 等 3 项', waitItem: { botId: 'b', number: 5 } }),
+          task('session:e', 'waiting_external', { waitNote: '等待中 Item #6 · CI', waitItem: { botId: 'b', number: 6 }, where: '群聊 · Team' }),
+          task('session:d', 'done', { finishedAt: now - 26 * 36e5 }),
+          task('session:n', 'done', { finishedAt: now - 6e4, durationSec: 60 }),
+        ] },
+      ] } })
+    state.review = { since: 1, seen: {} }
+    i18n.lang = 'en'
+    applyLang()
+    const out = {}
+    const add = (name) => { renderAll(); out[name] = headEl.innerHTML + warnEl.innerHTML + treeEl.innerHTML + footEl.innerHTML }
+    for (const filter of [null, 'recent', 'waiting', 'working', 'waiting_external', 'done']) {
+      state.filter = filter
+      state.collapsed = new Set()
+      add(String(filter))
+      for (const range of filter === 'recent' ? Object.keys(RANGES) : ['yesterday']) {
+        state.range = range
+        out['empty ' + filter + range] = emptyFilteredHtml()
+      }
+      state.query = 'zzz'
+      add('search ' + filter)
+      state.query = ''
+    }
+    state.filter = 'done'
+    state.unreadOnly = true
+    add('unread')
+    out.seen = emptyFilteredHtml()
+    out.none = emptyHtml()
+    return out
+  })()`, panel.context) as Record<string, string>
+  for (const [view, html] of Object.entries(views)) {
+    const left = html.replaceAll('>中</button>', '').match(/.{0,30}[\u4e00-\u9fff「」（），：；。].{0,30}/)
+    assert.equal(left?.[0], undefined, view)
+  }
+  assert.ok(views.null!.includes('Session 12345678') && views.null!.includes('Direct workspaces (no Bot)'))
+  assert.ok(views.null!.includes('>Item #5</button> (3 items)'), 'Item 仍可点')
+  assert.ok(views.waiting_external!.includes('title="Item #6 · CI"'))
+  assert.ok(views.null!.includes('Orca CLI did not respond within 5000ms · Workspace list could not be read, using the cache: Orca CLI returned too much output'))
+
+  clickLang(panel)
+  assert.ok(vm.runInContext("state.filter = null, state.unreadOnly = false, renderAll(), treeEl.innerHTML", panel.context).includes('直接工作区（非 Bot）'))
+  assert.equal(vm.runInContext("i18n.lang = 'en', nodeName({ id: 'session:1', kind: 'session', name: '会话 设计' })", panel.context), '会话 设计')
+  assert.equal(vm.runInContext("workerText('Orca 自己的报错')", panel.context), 'Orca 自己的报错')
+})
+
+test('worker 会给面板的每句中文都有英文', () => {
+  const { context } = loadPanel()
+  // Parts of a longer text, which is covered as a whole, and words only written to the log.
+  const parts = new Set(['待办', '「7」', '群聊', '读取', '保存', '；'])
+  let checked = 0
+  for (const file of ['board', 'collector', 'orca-cli', 'service', 'worker-history']) {
+    const source = readFileSync(fileURLToPath(new URL(`./${file}.ts`, import.meta.url)), 'utf8')
+    for (const line of source.split('\n')) {
+      if (/^\s*(\/\/|\/?\*)/.test(line) || /\blog\(|const text = `\[/.test(line)) continue
+      for (const [literal] of line.matchAll(/'[^']*'|`(?:\$\{(?:[^{}`]|`[^`]*`)*\}|[^`$])*`/g)) {
+        if (!CHINESE.test(literal)) continue
+        const text = literal.slice(1, -1)
+          .replace('${name} 读取失败', 'Bot 列表 读取失败')
+          .replace(/^(.*列表)$/, '$1 读取失败：7')
+          .replace('${cliError}（', 'X（')
+          .replace('${head} 等', '等你处理 Item #7 等').replace('${base} · ', '等待中 Item #7 · ')
+          .replace(/(等你处理|等待中) \$\{label\}/, '$1 Item #7')
+          .replace(/\$\{(?:[^{}`]|`[^`]*`)*\}/g, '7')
+        if (parts.has(text) || text.startsWith(' 等 ')) continue
+        const english = vm.runInContext(`i18n.lang = 'en'; workerText(${JSON.stringify(text)})`, context)
+          .replace(/^会话 7$/, 'nodeName()')
+        assert.ok(!CHINESE.test(english), `${file}.ts: ${text} -> ${english}`)
+        checked += 1
+      }
+    }
+  }
+  assert.ok(checked > 50, `only ${checked} texts found`)
 })

@@ -1,6 +1,6 @@
 # orca-running-thread-board
 
-> **English quickstart** — `orca-running-thread-board` is an Orca sidebar plugin that shows a live, hierarchical board of Orca bots, sessions, and workers (including nested workers), with agent and model labels. The direct-workspace group stays on top and is split by project / worktree (same-name workspaces show their path), with bots below; every group shows a `运行中 / 等待中 / 等你处理` summary. The board is rebuilt from Orca on every refresh, so finished tasks appear even if nobody was watching; they stay for 7 days. It only reads local Orca data and makes no network requests. Zero npm dependencies; requires Orca >= 1.4.248 (plugin API 1). Install with `orca plugin install iamroma/orca-running-thread-board@v0.5.3` (or without the version for the latest `vX.Y.Z` tag), then approve the trusted-worker plugin. Open it from the right sidebar as「运行线程」— it opens on「最近活跃」(tasks active since yesterday, latest first); click a tile to show only one status, or the selected tile again for the whole tree, and expand groups with the chevrons or the top-right expand-all button. Licensed under MIT.
+> **English quickstart** — `orca-running-thread-board` is an Orca sidebar plugin that shows a live, hierarchical board of Orca bots, sessions, and workers (including nested workers), with agent and model labels. The direct-workspace group stays on top and is split by project / worktree (same-name workspaces show their path), with bots below; every group shows a `Running / Waiting / Needs you` summary. The board is rebuilt from Orca on every refresh, so finished tasks appear even if nobody was watching; they stay for 7 days. It only reads local Orca data and makes no network requests. Zero npm dependencies; requires Orca >= 1.4.248 (plugin API 1). Install with `orca plugin install iamroma/orca-running-thread-board@v0.5.3` (or without the version for the latest `vX.Y.Z` tag), then approve the trusted-worker plugin. Open it from the right sidebar as「运行线程」and click `EN` at the top right for the English interface; the choice is remembered. It opens on `Recent` (tasks active since yesterday, latest first); click a tile to show only one status, or the selected tile again for the whole tree, and expand groups with the chevrons or the top-right expand-all button. Licensed under MIT.
 
 ![把精力留给等你的事：运行线程看板分层显示运行中与等你处理的任务](images/cover.png)
 
@@ -23,7 +23,7 @@ orca plugin install iamroma/orca-running-thread-board          # 安装最新 vX
 
 插件以 `execution: "trusted-worker"` 运行独立 Node 进程，安装时会先要求审批：不带审批时命令返回 `approval_required`（exit code 3）并列出将授予的权限与指纹，按提示用 `orca plugin install iamroma/orca-running-thread-board@v0.5.3 --approve <fingerprint>` 重跑即可。
 
-声明权限仅 `storage:own`（保存 Worker 归属缓存、主题选择和已读记录）与 `workspace:write`（只用于点击任务时打开 / 聚焦对象）；数据只读本机 Orca，无网络请求。安装后在 Orca 右侧栏插件里打开「运行线程」面板。
+声明权限仅 `storage:own`（保存 Worker 归属缓存、主题与语言选择和已读记录）与 `workspace:write`（只用于点击任务时打开 / 聚焦对象）；数据只读本机 Orca，无网络请求。安装后在 Orca 右侧栏插件里打开「运行线程」面板。
 
 ## 快速上手
 
@@ -42,7 +42,7 @@ Bot                        ← 按最早任务创建时间排下面
 - **顶部五格统计**：`最近活跃`（打开面板时默认选中，下方是最近一次活动的时间，有任务在跑就是 `刚刚`）、`等你处理`（大于 0 时数字变琥珀色，并显示最久等待时长）、`运行中`、`等待中`、`已完成`。会话与各层 Worker 各自计入；后四格按状态分，互不重叠，`最近活跃` 不分状态，会和它们重复；点一格只看这类任务，选中的格子带底色和边框，再点一次显示完整的树。`已完成` 下方的 `未读 N` 是完成后还没看过的条数。
 - **行尾时间**：运行中是计时，等待类是 `已等 18m`，已完成是 `2 小时前` / `昨天 15:20`；悬停看准确时间和耗时。
 - **今日小结**：`今日完成 Worker N · 会话 N · Worker 耗时中位数 …`，从本机当天 0 点算起。
-- **右上角三个按钮**：深色 / 浅色切换（默认浅色，会记住选择）、搜索与按 Agent 筛选、「全部展开 / 全部折叠」。
+- **右上角四个按钮**：中文 / 英文切换（默认中文，会记住选择；任务名等你自己的内容不翻译）、深色 / 浅色切换（默认浅色，会记住选择）、搜索与按 Agent 筛选、「全部展开 / 全部折叠」。
 - **行副标题汇总**：Bot、直接工作区（含项目 / 文件夹组）都显示 `运行中 N · 等待中 N · 等你处理 N`（会话与各层 Worker 各自计入，零值也保留）。
 - **颜色**：「等你处理」行是琥珀底色加左侧色条，最显眼；运行中的会话 / Worker 是很淡的蓝底和蓝点，等待中是灰色空心点，排队中 / 已完成是灰点。Bot、会话、Worker 靠图标颜色和形状区分。
 
@@ -171,9 +171,10 @@ Bot                        ← 按最早任务创建时间排下面
 
 `orca-plugin.json` 声明：
 
-- `storage:own`：只保存三个 key，互不影响：
+- `storage:own`：只保存四个 key，互不影响：
   - `board.cache.workers.v1`：已结束 Worker 的归属缓存，只为省去重启后的逐个读取，上限 128 KiB，超出时舍弃最旧的。丢失、损坏或写入失败都不影响看板内容。
   - `panel.theme.v1`：面板主题选择（`light` / `dark`）；读不到时使用浅色。
+  - `panel.lang.v1`：面板语言选择（`zh` / `en`）；读不到时使用中文。
   - `panel.reviewed.v1`：已读记录，只有一个时间点（在它之前完成的都算看过）和之后逐条看过的会话 ID 与时间；超过 8 天的自动清除。
 - `workspace:write`：仅用于点击打开时调用宿主 `workspace.open` / `terminal.focus`。
 
@@ -204,4 +205,4 @@ orca plugin dev load .   # 把当前目录作为开发插件加载（改文件�
 orca plugin dev watch .  # 加载并持续输出日志与重载事件（Ctrl-C 卸载）
 ```
 
-无构建步骤：Orca 加载时直接转译 `src/*.ts`；面板是零依赖的 `panel/index.html` + `styles.css` + `app.js`，通过 `window.orca.plugin.request('board.get' | 'board.view' | 'board.openItem', input)` 与 worker 通信，仅在 `document.visibilityState === 'visible'` 时约每 2 秒轮询，隐藏即停、恢复可见立即刷新。`npx tsc -p .` 为可选类型检查（本仓库不附带 `node_modules` / TypeScript 依赖）。
+无构建步骤：Orca 加载时直接转译 `src/*.ts`；面板是零依赖的 `panel/index.html` + `styles.css` + `i18n.js`（中英文文案）+ `app.js`，通过 `window.orca.plugin.request('board.get' | 'board.view' | 'board.openItem', input)` 与 worker 通信，仅在 `document.visibilityState === 'visible'` 时约每 2 秒轮询，隐藏即停、恢复可见立即刷新。`npx tsc -p .` 为可选类型检查（本仓库不附带 `node_modules` / TypeScript 依赖）。

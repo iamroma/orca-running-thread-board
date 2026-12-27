@@ -24,6 +24,8 @@ const emptySnapshot = () => ({
 })
 
 const state = {
+  /** The board as the worker sent it; `snapshot` is the same in the panel's language. */
+  received: null,
   snapshot: emptySnapshot(),
   snapshotKey: '',
   warnings: [],
@@ -50,12 +52,14 @@ const state = {
 }
 
 const THEME_KEY = 'panel.theme.v1'
+const LANG_KEY = 'panel.lang.v1'
 const REVIEW_KEY = 'panel.reviewed.v1'
 /** Finished tasks stay on the board for 7 days, so older marks can never matter again. */
 const REVIEW_KEEP_MS = 8 * 86_400_000
 /** Orca's own scheme, which decides whether its theme colours fit the panel's. */
 let hostScheme = null
 let themeChosen = false
+let langChosen = false
 
 const headEl = document.getElementById('head')
 const searchEl = document.getElementById('search')
@@ -134,23 +138,23 @@ function fmtStamp(at, full) {
 
 function fmtFinished(at, now) {
   const minutes = Math.floor((now - at) / 60_000)
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
+  if (minutes < 1) return tr('刚刚', 'just now')
+  if (minutes < 60) return tr(`${minutes} 分钟前`, `${minutes}m ago`)
   const date = new Date(at)
   const today = new Date(now)
-  if (date.toDateString() === today.toDateString()) return `${Math.floor(minutes / 60)} 小时前`
+  if (date.toDateString() === today.toDateString()) return tr(`${Math.floor(minutes / 60)} 小时前`, `${Math.floor(minutes / 60)}h ago`)
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
-  return date.toDateString() === yesterday.toDateString() ? `昨天 ${fmtClock(date)}` : fmtDay(date)
+  return date.toDateString() === yesterday.toDateString() ? `${tr('昨天', 'yest.')} ${fmtClock(date)}` : fmtDay(date)
 }
 
 function timeText(mode, at, now) {
   if (mode === 'done') return fmtFinished(at, now)
-  return mode === 'wait' ? `已等 ${fmtWaited(now - at)}` : fmtElapsed(now - at)
+  return mode === 'wait' ? `${tr('已等', 'for')} ${fmtWaited(now - at)}` : fmtElapsed(now - at)
 }
 
 /** Each row shows the one time that matters for its status; exact values are in the tooltip. */
 function timeHtml(node) {
-  const duration = node.durationSec != null ? `耗时 ${fmtDur(node.durationSec)}` : ''
+  const duration = node.durationSec != null ? `${tr('耗时', 'took')} ${fmtDur(node.durationSec)}` : ''
   let mode = 'run'
   let at = Number(node.startedAt)
   let title = ''
@@ -158,12 +162,14 @@ function timeHtml(node) {
     mode = 'done'
     at = Number(node.finishedAt)
     if (!at) return duration ? `<span class="time">${duration}</span>` : ''
-    title = node.kind === 'session' ? `最后活动 ${fmtStamp(at, true)}` : `${fmtStamp(at, true)} 完成`
-    if (duration) title += `，${duration}`
+    const stamp = fmtStamp(at, true)
+    title = node.kind === 'session' ? `${tr('最后活动', 'Last active')} ${stamp}` : tr(`${stamp} 完成`, `Done ${stamp}`)
+    if (duration) title += `${tr('，', ', ')}${duration}`
   } else {
     if (!at || node.status === 'queued') return ''
     if (node.status !== 'working') mode = 'wait'
-    title = `${fmtStamp(at, true)} 开始${mode === 'wait' ? '等待' : '运行'}`
+    const stamp = fmtStamp(at, true)
+    title = mode === 'wait' ? tr(`${stamp} 开始等待`, `Waiting since ${stamp}`) : tr(`${stamp} 开始运行`, `Running since ${stamp}`)
   }
   return `<span class="time t-${mode}" data-mode="${mode}" data-at="${at}" title="${title}">${timeText(mode, at, Date.now())}</span>`
 }
@@ -200,10 +206,10 @@ function findNode(id) {
 
 /** Calendar days, because that is how one looks for something; 7 days is as long as tasks are kept. */
 const RANGES = {
-  hour: { label: '1 小时', phrase: '最近 1 小时' },
-  today: { label: '今天', phrase: '今天' },
-  yesterday: { label: '昨天起', phrase: '昨天以来' },
-  week: { label: '7 天', phrase: '最近 7 天' },
+  hour: { get label() { return tr('1 小时', '1 hour') }, get phrase() { return tr('最近 1 小时', 'in the last hour') } },
+  today: { get label() { return tr('今天', 'Today') }, get phrase() { return tr('今天', 'today') } },
+  yesterday: { get label() { return tr('昨天起', '2 days') }, get phrase() { return tr('昨天以来', 'since yesterday') } },
+  week: { get label() { return tr('7 天', '7 days') }, get phrase() { return tr('最近 7 天', 'in the last 7 days') } },
 }
 
 function rangeStart(range, now = Date.now()) {
@@ -232,7 +238,7 @@ function lastActivity() {
 
 /** Something still running has no last activity yet: that is now. */
 function lastActivityText(at) {
-  return at === Infinity ? '刚刚' : fmtFinished(at, Date.now())
+  return at === Infinity ? tr('刚刚', 'just now') : fmtFinished(at, Date.now())
 }
 
 function recentCount() {
@@ -354,9 +360,9 @@ function waitUnits() {
 function waitSections(now = Date.now()) {
   const day = 24 * 3_600_000
   const sections = [
-    { id: 'wait:long', name: '3 天以上', until: now - 3 * day },
-    { id: 'wait:days', name: '1–3 天', until: now - day },
-    { id: 'wait:day', name: '1 天内', until: Infinity },
+    { id: 'wait:long', name: tr('3 天以上', 'Over 3 days'), until: now - 3 * day },
+    { id: 'wait:days', name: tr('1–3 天', '1–3 days'), until: now - day },
+    { id: 'wait:day', name: tr('1 天内', 'Within a day'), until: Infinity },
   ].map((section) => ({ ...section, kind: 'section', children: [] }))
   for (const unit of listedUnits()) {
     sections.find((section) => (unit.startedAt || Infinity) <= section.until).children.push(unit)
@@ -370,10 +376,10 @@ function doneSections(now = Date.now()) {
   const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1).getTime()
   const sections = [
-    { id: 'done:hour', name: '最近 1 小时', from: now - 3_600_000 },
-    { id: 'done:today', name: '今天', from: midnight },
-    { id: 'done:yesterday', name: '昨天', from: yesterday },
-    { id: 'done:older', name: '更早', from: -Infinity },
+    { id: 'done:hour', name: tr('最近 1 小时', 'Last hour'), from: now - 3_600_000 },
+    { id: 'done:today', name: tr('今天', 'Today'), from: midnight },
+    { id: 'done:yesterday', name: tr('昨天', 'Yesterday'), from: yesterday },
+    { id: 'done:older', name: tr('更早', 'Earlier'), from: -Infinity },
   ].map((section) => ({ ...section, kind: 'section', children: [] }))
   for (const unit of listedUnits()) {
     sections.find((section) => (unit.finishedAt || 0) >= section.from).children.push(unit)
@@ -493,11 +499,11 @@ function allBranchIds(roots) {
 }
 
 function pill(status) {
-  if (status === 'working') return '<span class="pill run"><i></i>运行中</span>'
-  if (status === 'waiting_external') return '<span class="pill hold"><i></i>等待中</span>'
-  if (status === 'waiting' || status === 'blocked') return '<span class="pill wait"><i></i>等你处理</span>'
-  if (status === 'queued') return '<span class="pill queue"><i></i>排队中</span>'
-  if (status === 'done') return '<span class="pill done"><i></i>已完成</span>'
+  if (status === 'working') return '<span class="pill run"><i></i>' + tr('运行中', 'Running') + '</span>'
+  if (status === 'waiting_external') return '<span class="pill hold"><i></i>' + tr('等待中', 'Waiting') + '</span>'
+  if (status === 'waiting' || status === 'blocked') return '<span class="pill wait"><i></i>' + tr('等你处理', 'Needs you') + '</span>'
+  if (status === 'queued') return '<span class="pill queue"><i></i>' + tr('排队中', 'Queued') + '</span>'
+  if (status === 'done') return '<span class="pill done"><i></i>' + tr('已完成', 'Done') + '</span>'
   return `<span class="pill"><i></i>${esc(status)}</span>`
 }
 
@@ -510,7 +516,7 @@ function icon(node) {
   else if (node.kind === 'session') { cls = 'ico-session'; glyph = SVG.chat }
   if (node.status === 'done' && (node.kind === 'session' || node.kind === 'worker')) cls += ' is-muted'
   if (node.kind !== 'bot' || !canView(node)) return `<span class="ico ${cls}">${glyph}</span>`
-  return `<button class="ico ico-btn ${cls}" type="button" tabindex="-1" data-action="view" data-id="${esc(node.id)}" title="打开 Bot 的聊天" aria-label="打开 ${esc(node.name)} 的聊天">${glyph}</button>`
+  return `<button class="ico ico-btn ${cls}" type="button" tabindex="-1" data-action="view" data-id="${esc(node.id)}" title="${tr('打开 Bot 的聊天', 'Open the Bot’s chat')}" aria-label="${tr(`打开 ${esc(node.name)} 的聊天`, `Open the chat of ${esc(node.name)}`)}">${glyph}</button>`
 }
 
 function canView(node) {
@@ -535,17 +541,17 @@ function waitNoteInnerHtml(node) {
   const escapedLabel = esc(label)
   const index = escapedText.indexOf(escapedLabel)
   if (index < 0) return escapedText
-  const button = `<button class="wait-item-link" type="button" data-action="open-item" data-id="${esc(node.id)}" title="跳转到对应会话并在 Orca 右侧栏打开 ${esc(label)}">${escapedLabel}</button>`
+  const button = `<button class="wait-item-link" type="button" data-action="open-item" data-id="${esc(node.id)}" title="${tr(`跳转到对应会话并在 Orca 右侧栏打开 ${escapedLabel}`, `Go to its session and open ${escapedLabel} in Orca’s right sidebar`)}">${escapedLabel}</button>`
   return escapedText.slice(0, index) + button + escapedText.slice(index + escapedLabel.length)
 }
 
 function groupSummary(counts) {
-  return `运行中 ${counts.working} · 等待中 ${counts.waitingExternal} · 等你处理 ${counts.waiting}`
+  return `${tr('运行中', 'Running')} ${counts.working} · ${tr('等待中', 'Waiting')} ${counts.waitingExternal} · ${tr('等你处理', 'Needs you')} ${counts.waiting}`
 }
 
 /** In the waiting list the reason matters most, so it gets lines of its own; the heading already says 等待中. */
 function waitUnitSubHtml(node) {
-  const reason = { ...node, waitNote: String(node.waitNote || '').replace(/^等待中\s*/, '') }
+  const reason = { ...node, waitNote: String(node.waitNote || '').replace(/^(等待中|Waiting on)\s*/, '') }
   const note = reason.waitNote ? `<div class="unit-wait" title="${esc(reason.waitNote)}">${waitNoteInnerHtml(reason)}</div>` : ''
   const about = [node.origin, node.agent].filter(Boolean).join(' · ')
   const parts = [esc(node.origin), node.agent ? `<span class="agent-model">${esc(node.agent)}</span>` : '']
@@ -561,16 +567,18 @@ function workersInside(node) {
 function subHtml(node) {
   if (node.kind === 'bot') {
     const s = node.counts || count(node)
-    const status = s.liveSessions > 0 ? `<div>${kindTag('bot', 'Bot')} · ${s.liveSessions} 个会话在跑</div>` : ''
+    const status = s.liveSessions > 0 ? `<div>${kindTag('bot', 'Bot')} · ${tr(`${s.liveSessions} 个会话在跑`, plural(s.liveSessions, 'open session'))}</div>` : ''
     return `${status}<div class="workspace-summary">${groupSummary(s)}</div>`
   }
   if (node.unit && node.status === 'waiting_external') return waitUnitSubHtml(node)
   if (node.unit) {
-    const parts = [kindTag(node.kind, node.kind === 'session' ? '会话' : 'Worker')]
+    const parts = [kindTag(node.kind, node.kind === 'session' ? tr('会话', 'Session') : 'Worker')]
     if (node.agent) parts.push(`<span class="agent-model">${esc(node.agent)}</span>`)
     const workers = workersInside(node)
     // A search leaves only the matching Workers.
-    if (workers > 0) parts.push(`${node.hit === undefined ? '含' : '匹配'} ${workers} 个 Worker`)
+    if (workers > 0) parts.push(node.hit === undefined
+      ? tr(`含 ${workers} 个 Worker`, plural(workers, 'Worker'))
+      : tr(`匹配 ${workers} 个 Worker`, plural(workers, 'matching Worker')))
     // One line of its own: the project comes first and stays readable when a long workspace name is cut.
     const origin = node.origin ? `<div class="unit-origin" title="${esc(node.origin)}">${esc(node.origin)}</div>` : ''
     return parts.join(' · ') + origin
@@ -582,21 +590,21 @@ function subHtml(node) {
     const extra = []
     if (agentLabel) {
       extra.push(agentLabel)
-      if (where && !genericWhere) extra.push(where)
+      if (where && !genericWhere) extra.push(workerText(where))
     } else if (where) {
-      extra.push(where)
+      extra.push(workerText(where))
     }
-    let html = kindTag('session', '会话')
+    let html = kindTag('session', tr('会话', 'Session'))
     if (agentLabel) {
       const parts = [`<span class="agent-model">${esc(agentLabel)}</span>`]
-      if (where && !genericWhere) parts.push(esc(where))
+      if (where && !genericWhere) parts.push(esc(workerText(where)))
       html += ` · ${parts.join(' · ')}`
     } else if (extra.length) {
       html += ` · ${extra.map((part) => esc(part)).join(' · ')}`
     }
     // Their Workers start folded there, so say that there are some.
     const workers = state.filter === 'recent' ? workersInside(node) : 0
-    if (workers > 0) html += ` · ${workers} 个 Worker`
+    if (workers > 0) html += ` · ${tr(`${workers} 个 Worker`, plural(workers, 'Worker'))}`
     if (node.waitNote) {
       const noteClass = node.status === 'waiting_external' ? 'wait-note wait-hold' : 'wait-note'
       html += ` · <span class="${noteClass}" title="${esc(node.waitNote)}">${waitNoteInnerHtml(node)}</span>`
@@ -618,7 +626,7 @@ function subHtml(node) {
 }
 
 function chevHtml(id, collapsed) {
-  const label = collapsed ? '展开' : '折叠'
+  const label = collapsed ? tr('展开', 'Expand') : tr('折叠', 'Collapse')
   return `<button class="chev" type="button" tabindex="-1" data-toggle="${esc(id)}" title="${label}" aria-label="${label}">${SVG.chev}</button>`
 }
 
@@ -658,7 +666,7 @@ function nodeHtml(node) {
   return `<div class="${nodeCls}" data-id="${esc(node.id)}"${aria}>` +
     `<div class="${rowCls}" data-row="${esc(node.id)}" tabindex="0">` +
       chev + icon(node) +
-      `<div class="label"><div class="name" title="${esc(node.name)}">${fresh ? '<span class="new-dot" role="img" aria-label="未读" title="完成后还没看过"></span>' : ''}${esc(node.name)}</div><div class="sub">${subHtml(node)}</div></div>` +
+      `<div class="label"><div class="name" title="${esc(node.name)}">${fresh ? `<span class="new-dot" role="img" aria-label="${tr('未读', 'Unread')}" title="${tr('完成后还没看过', 'Not looked at since it was done')}"></span>` : ''}${esc(node.name)}</div><div class="sub">${subHtml(node)}</div></div>` +
       (node.kind === 'pseudo' ? '' : `<div class="meta"><div class="meta-top">${node.unit ? '' : pill(node.status)}${timeHtml(node)}</div></div>`) +
     '</div>' + kidsHtml + '</div>'
 }
@@ -668,8 +676,8 @@ function tileHtml(status, label, value, title, sub) {
   // An active tile stays clickable at zero, otherwise its filter could not be switched off here.
   // 最近活跃 also stays: at zero, a longer range is what is needed.
   const disabled = value === 0 && !active && status !== 'recent'
-  const hint = active ? '再点一次显示全部任务' : (disabled ? '' : '点击只看这些任务')
-  const text = [title, hint].filter(Boolean).join('；')
+  const hint = active ? tr('再点一次显示全部任务', 'click again to show all tasks') : (disabled ? '' : tr('点击只看这些任务', 'click to show only these'))
+  const text = [title, hint].filter(Boolean).join(tr('；', '; '))
   return `<button class="tile t-${status}${value > 0 ? ' has-value' : ''}${active ? ' is-active' : ''}" type="button"` +
     ` data-stub="status" data-status="${status}" title="${esc(text)}" aria-pressed="${active ? 'true' : 'false'}"${disabled ? ' disabled' : ''}>` +
     `<span class="tile-num${value > 999 ? ' is-long' : ''}"><i></i>${value}</span><span class="tile-label">${label}</span>${sub || ''}</button>`
@@ -678,31 +686,33 @@ function tileHtml(status, label, value, title, sub) {
 function tilesHtml(stats) {
   const since = stats.waiting > 0 ? stats.waitingSince : null
   const longest = since
-    ? `<span class="tile-sub">最久 <span data-wait-since="${Number(since)}">${esc(fmtWait(Date.now() - since))}</span></span>`
+    ? `<span class="tile-sub">${tr('最久', 'up to')} <span data-wait-since="${Number(since)}">${esc(fmtWait(Date.now() - since))}</span></span>`
     : ''
   const fresh = doneUnits().filter(isNew).length
-  const unseen = fresh > 0 ? `<span class="tile-sub">未读 ${fresh}</span>` : ''
+  const unseen = fresh > 0 ? `<span class="tile-sub">${tr(`未读 ${fresh}`, `${fresh} unread`)}</span>` : ''
   const last = lastActivity()
   const active = last > 0 ? `<span class="tile-sub" data-active-at="${last}">${lastActivityText(last)}</span>` : ''
-  return '<div class="p-tiles" role="group" aria-label="任务状态统计">' +
-    tileHtml('recent', '最近活跃', recentCount(), `${RANGES[state.range].phrase}有活动的任务，不分状态，正在运行和排队的始终算在内；下方是最近一次活动的时间`, active) +
-    tileHtml('waiting', '等你处理', stats.waiting, '需要你回答或批准的会话与 Worker', longest) +
-    tileHtml('working', '运行中', stats.working, `会话 ${stats.workingSessions} · Worker ${stats.workingWorkers}（Worker 在跑时，其所属会话也计入）`) +
-    tileHtml('waiting_external', '等待中', stats.waitingExternal, '在等外部条件，不需要你处理') +
-    tileHtml('done', '已完成', stats.done, '最近 7 天内完成的任务，与下方「今日完成」口径不同' + (fresh > 0 ? `；其中 ${fresh} 条完成后还没看过` : ''), unseen) +
+  return `<div class="p-tiles" role="group" aria-label="${tr('任务状态统计', 'Tasks by status')}">` +
+    tileHtml('recent', tr('最近活跃', 'Recent'), recentCount(), tr(`${RANGES[state.range].phrase}有活动的任务，不分状态，正在运行和排队的始终算在内；下方是最近一次活动的时间`, `Tasks active ${RANGES[state.range].phrase}, whatever their status; running and queued ones always count. Below: when anything was last active`), active) +
+    tileHtml('waiting', tr('等你处理', 'Needs you'), stats.waiting, tr('需要你回答或批准的会话与 Worker', 'Sessions and Workers that need your answer or approval'), longest) +
+    tileHtml('working', tr('运行中', 'Running'), stats.working, tr(`会话 ${stats.workingSessions} · Worker ${stats.workingWorkers}（Worker 在跑时，其所属会话也计入）`, `${plural(stats.workingSessions, 'session')} · ${plural(stats.workingWorkers, 'Worker')} (a session counts while one of its Workers runs)`)) +
+    tileHtml('waiting_external', tr('等待中', 'Waiting'), stats.waitingExternal, tr('在等外部条件，不需要你处理', 'Waiting for something external, nothing for you to do')) +
+    tileHtml('done', tr('已完成', 'Done'), stats.done, tr('最近 7 天内完成的任务，与下方「今日完成」口径不同', 'Tasks done in the last 7 days, counted differently from “Done today” below') + (fresh > 0 ? tr(`；其中 ${fresh} 条完成后还没看过`, `; ${fresh} not looked at since`) : ''), unseen) +
   '</div>'
 }
 
 function todayHtml(today) {
   if (!today) return ''
   const least = today.partial ? '≥' : ''
-  const parts = [`今日完成 Worker ${least}${Number(today.workers) || 0}`, `会话 ${least}${Number(today.sessions) || 0}`]
+  const workers = `${least}${Number(today.workers) || 0}`
+  const sessions = `${least}${Number(today.sessions) || 0}`
+  const parts = [tr(`今日完成 Worker ${workers}`, `Done today: ${plural(workers, 'Worker')}`), tr(`会话 ${sessions}`, plural(sessions, 'session'))]
   if (today.workerMedianSec != null) {
     const sec = today.workerMedianSec
-    parts.push(`Worker 耗时中位数 ${fmtDur(sec < 60 ? sec : Math.round(sec / 60) * 60)}`)
+    parts.push(`${tr('Worker 耗时中位数', 'median Worker time')} ${fmtDur(sec < 60 ? sec : Math.round(sec / 60) * 60)}`)
   }
-  const title = '今天结束且目前仍为已完成的任务；会话按最后活动时间近似。已完成任务在看板保留 7 天' +
-    (today.partial ? '。部分历史尚未读完，实际数量可能更多' : '')
+  const title = tr('今天结束且目前仍为已完成的任务；会话按最后活动时间近似。已完成任务在看板保留 7 天', 'Tasks that ended today and are still done; for sessions the last activity is used. Done tasks stay on the board for 7 days') +
+    (today.partial ? tr('。部分历史尚未读完，实际数量可能更多', '. Some history is still unread, so there may be more') : '')
   return `<div class="p-today" title="${esc(title)}">${parts.map((part) => `<span>${part}</span>`).join(' · ')}</div>`
 }
 
@@ -710,16 +720,16 @@ function doneBarHtml() {
   if (state.filter !== 'done') return ''
   // Both buttons act on what the search leaves, the total does not depend on it.
   const fresh = listedUnits().filter(isNew).length
-  const title = '按完成时间从新到旧；每个会话一条，其 Worker 收在里面；会话还没结束时，里面已完成的 Worker 不单独列出'
+  const title = tr('按完成时间从新到旧；每个会话一条，其 Worker 收在里面；会话还没结束时，里面已完成的 Worker 不单独列出', 'Latest first; one entry per session with its Workers inside. Done Workers of a session still going are not listed')
   const on = state.unreadOnly
   // While switched on it stays available at zero, otherwise it could not be switched off.
   const unread = fresh > 0 || on
-    ? `<button class="pill-btn is-toggle${on ? ' is-active' : ''}" type="button" data-stub="unreadOnly" title="${on ? '显示全部已完成任务' : '只看完成后还没看过的任务'}" aria-pressed="${on ? 'true' : 'false'}"><i></i>只看未读<b>${fresh}</b></button>`
+    ? `<button class="pill-btn is-toggle${on ? ' is-active' : ''}" type="button" data-stub="unreadOnly" title="${on ? tr('显示全部已完成任务', 'Show all done tasks') : tr('只看完成后还没看过的任务', 'Show only tasks not looked at since they were done')}" aria-pressed="${on ? 'true' : 'false'}"><i></i>${tr('只看未读', 'Unread only')}<b>${fresh}</b></button>`
     : ''
   const seenAll = fresh > 0
-    ? `<button class="pill-btn" type="button" data-stub="seenAll"${isSearching() ? ' title="只标记当前筛选出来的"' : ''}>${SVG.checks}全部标为已读</button>`
+    ? `<button class="pill-btn" type="button" data-stub="seenAll"${isSearching() ? ` title="${tr('只标记当前筛选出来的', 'Marks only what the search shows')}"` : ''}>${SVG.checks}${tr('全部标为已读', 'Mark all read')}</button>`
     : ''
-  return `<div class="p-done"><span title="${title}">共 ${doneUnits().length} 条</span><span class="p-spacer"></span>${unread}${seenAll}</div>`
+  return `<div class="p-done"><span title="${title}">${tr(`共 ${doneUnits().length} 条`, `${doneUnits().length} in total`)}</span><span class="p-spacer"></span>${unread}${seenAll}</div>`
 }
 
 function recentBarHtml() {
@@ -728,32 +738,38 @@ function recentBarHtml() {
     const on = range === state.range
     return `<button class="${on ? 'is-active' : ''}" type="button" data-stub="range" data-range="${range}" aria-pressed="${on ? 'true' : 'false'}">${RANGES[range].label}</button>`
   })
-  return `<div class="p-range" role="group" aria-label="最近活跃的时间范围">${choices.join('')}</div>`
+  return `<div class="p-range" role="group" aria-label="${tr('最近活跃的时间范围', 'How far back to look')}">${choices.join('')}</div>`
 }
 
 function themeButtonHtml() {
-  const title = state.theme === 'dark' ? '切换到浅色' : '切换到深色'
+  const title = state.theme === 'dark' ? tr('切换到浅色', 'Switch to light') : tr('切换到深色', 'Switch to dark')
   return `<button class="p-iconbtn" type="button" data-stub="theme" title="${title}" aria-label="${title}">${state.theme === 'dark' ? SVG.sun : SVG.moon}</button>`
+}
+
+/** Shows the language it switches to, readable to those who want it. */
+function langButtonHtml() {
+  const title = tr('切换到英文', 'Switch to Chinese')
+  return `<button class="p-iconbtn p-lang" type="button" data-stub="lang" title="${title}" aria-label="${title}">${tr('EN', '中')}</button>`
 }
 
 function headHtml(stats, roots) {
   const loaded = state.loaded
   const expanded = loaded ? anyExpanded(roots) : false
-  const title = expanded ? '全部折叠' : '全部展开'
+  const title = expanded ? tr('全部折叠', 'Collapse all') : tr('全部展开', 'Expand all')
   const collapseBtn = loaded
     ? `<button class="p-iconbtn" type="button" data-stub="collapseAll" title="${title}" aria-label="${title}">${expanded ? SVG.collapse : SVG.expand}</button>`
     : ''
-  const searchTitle = state.searchOpen ? '关闭搜索并清空条件' : '搜索与按 Agent 筛选'
+  const searchTitle = state.searchOpen ? tr('关闭搜索并清空条件', 'Close and clear the search') : tr('搜索与按 Agent 筛选', 'Search and filter by agent')
   const searchBtn = loaded
     ? `<button class="p-iconbtn${state.searchOpen ? ' is-active' : ''}" type="button" data-stub="search" title="${searchTitle}" aria-label="${searchTitle}" aria-expanded="${state.searchOpen ? 'true' : 'false'}">${SVG.search}</button>`
     : ''
   return '<div class="p-head">' +
     '<div class="p-title-row">' +
       `<span class="p-activity">${SVG.activity}</span>` +
-      '<span class="p-title">运行线程</span>' +
-      (state.version ? `<span class="p-version" title="插件版本 ${esc(state.version)}">v${esc(state.version)}</span>` : '') +
-      (loaded ? '' : '<span class="p-count">正在读取…</span>') +
-      '<span class="p-spacer"></span>' + themeButtonHtml() + searchBtn + collapseBtn +
+      `<span class="p-title">${tr('运行线程', 'Threads')}</span>` +
+      (state.version ? `<span class="p-version" title="${tr('插件版本', 'Plugin version')} ${esc(state.version)}">v${esc(state.version)}</span>` : '') +
+      (loaded ? '' : `<span class="p-count">${tr('正在读取…', 'Loading…')}</span>`) +
+      '<span class="p-spacer"></span>' + langButtonHtml() + themeButtonHtml() + searchBtn + collapseBtn +
     '</div>' +
     (loaded ? tilesHtml(stats) + todayHtml(state.snapshot.stats && state.snapshot.stats.today) + doneBarHtml() + recentBarHtml() : '') +
   '</div>'
@@ -761,56 +777,63 @@ function headHtml(stats, roots) {
 
 function warnHtml() {
   if (!state.warnings.length) return ''
-  const text = state.warnings.join(' · ')
+  const text = state.warnings.map(workerText).join(' · ')
   return `<div class="p-warn" role="status"><span class="p-warn-icon">${SVG.warn}</span>` +
     `<span class="p-warn-text" title="${esc(text)}">${esc(text)}</span></div>`
 }
 
 function footHtml() {
-  return `<div class="p-foot">${SVG.shield}<span>只读 · 不会停止或修改 Orca 里的任务</span></div>`
+  return `<div class="p-foot">${SVG.shield}<span>${tr('只读 · 不会停止或修改 Orca 里的任务', 'Read-only · never stops or changes tasks in Orca')}</span></div>`
 }
 
 function emptyHtml() {
   return `<div class="empty">${SVG.empty}` +
-    '<div class="empty-title">当前没有在运行的线程</div>' +
-    '<div class="empty-sub">新的 Bot 会话或 Worker 启动后会自动出现在这里。</div>' +
+    `<div class="empty-title">${tr('当前没有在运行的线程', 'Nothing is running')}</div>` +
+    `<div class="empty-sub">${tr('新的 Bot 会话或 Worker 启动后会自动出现在这里。', 'New Bot sessions and Workers show up here by themselves.')}</div>` +
     '</div>'
 }
 
-const STATUS_LABELS = { waiting: '等你处理', working: '运行中', waiting_external: '等待中', done: '已完成', recent: '最近活跃' }
+const STATUS_LABELS = {
+  get waiting() { return tr('等你处理', 'Needs you') },
+  get working() { return tr('运行中', 'Running') },
+  get waiting_external() { return tr('等待中', 'Waiting') },
+  get done() { return tr('已完成', 'Done') },
+  get recent() { return tr('最近活跃', 'Recent') },
+}
+const NONE_ENGLISH = { waiting: 'Nothing needs you', working: 'No running tasks', waiting_external: 'No waiting tasks', done: 'No done tasks' }
 
 function emptyFilteredHtml() {
   if (isSearching()) {
-    const scope = [STATUS_LABELS[state.filter], state.unreadOnly ? '未读' : '', state.filter === 'recent' ? RANGES[state.range].label : ''].filter(Boolean).join(' · ')
+    const scope = [STATUS_LABELS[state.filter], state.unreadOnly ? tr('未读', 'Unread') : '', state.filter === 'recent' ? RANGES[state.range].label : ''].filter(Boolean).join(' · ')
     return `<div class="empty filtered">${SVG.search}` +
-      '<div class="empty-title">没有匹配的任务</div>' +
-      `<div class="empty-sub">${scope ? `当前只在「${scope}」里找` : '换个关键词或 Agent 试试'}</div>` +
-      (state.filter ? '<button class="pill-btn is-outline" type="button" data-stub="searchAll">在全部任务里找</button>' : '') +
-      '<button class="pill-btn is-outline" type="button" data-stub="clearSearch">清空搜索条件</button>' +
+      `<div class="empty-title">${tr('没有匹配的任务', 'No matching tasks')}</div>` +
+      `<div class="empty-sub">${scope ? tr(`当前只在「${scope}」里找`, `Only looked in “${scope}”`) : tr('换个关键词或 Agent 试试', 'Try another keyword or agent')}</div>` +
+      (state.filter ? `<button class="pill-btn is-outline" type="button" data-stub="searchAll">${tr('在全部任务里找', 'Search all tasks')}</button>` : '') +
+      `<button class="pill-btn is-outline" type="button" data-stub="clearSearch">${tr('清空搜索条件', 'Clear search')}</button>` +
       '</div>'
   }
   if (state.filter === 'done' && state.unreadOnly) {
     return `<div class="empty filtered">${SVG.checks}` +
-      '<div class="empty-title">已完成的都看过了</div>' +
-      '<div class="empty-sub">再点一次「只看未读」可显示全部</div>' +
+      `<div class="empty-title">${tr('已完成的都看过了', 'You have seen everything that is done')}</div>` +
+      `<div class="empty-sub">${tr('再点一次「只看未读」可显示全部', 'Click “Unread only” again to show all')}</div>` +
       '</div>'
   }
   if (state.filter === 'done' && totalStats(state.snapshot.roots).done > 0) {
     return `<div class="empty filtered">${SVG.filter}` +
-      '<div class="empty-title">还没有整个完成的会话</div>' +
-      '<div class="empty-sub">已完成的 Worker 所属会话仍在进行；再点一次上方「已完成」可显示全部任务</div>' +
+      `<div class="empty-title">${tr('还没有整个完成的会话', 'No session is completely done yet')}</div>` +
+      `<div class="empty-sub">${tr('已完成的 Worker 所属会话仍在进行；再点一次上方「已完成」可显示全部任务', 'The done Workers belong to sessions still going. Click “Done” above again to show all tasks')}</div>` +
       '</div>'
   }
   if (state.filter === 'recent') {
     return `<div class="empty filtered">${SVG.empty}` +
-      `<div class="empty-title">${RANGES[state.range].phrase}没有活动</div>` +
-      (state.range === 'week' ? '' : '<div class="empty-sub">可以在上方换一个更长的时间范围</div>') +
+      `<div class="empty-title">${tr(`${RANGES[state.range].phrase}没有活动`, `No activity ${RANGES[state.range].phrase}`)}</div>` +
+      (state.range === 'week' ? '' : `<div class="empty-sub">${tr('可以在上方换一个更长的时间范围', 'Try a longer time range above')}</div>`) +
       '</div>'
   }
   const label = STATUS_LABELS[state.filter]
   return `<div class="empty filtered">${SVG.filter}` +
-    `<div class="empty-title">没有${label}的任务</div>` +
-    `<div class="empty-sub">再点一次上方「${label}」可显示全部任务</div>` +
+    `<div class="empty-title">${tr(`没有${label}的任务`, NONE_ENGLISH[state.filter])}</div>` +
+    `<div class="empty-sub">${tr(`再点一次上方「${label}」可显示全部任务`, `Click “${label}” above again to show all tasks`)}</div>` +
     '</div>'
 }
 
@@ -834,7 +857,7 @@ function renderTree() {
   const scrollTop = treeEl.scrollTop
   if (!state.loaded) {
     treeEl.innerHTML = `<div class="empty loading">${SVG.empty}` +
-      '<div class="empty-title">正在读取本机 Orca 任务…</div>' +
+      `<div class="empty-title">${tr('正在读取本机 Orca 任务…', 'Reading local Orca tasks…')}</div>` +
       '</div>'
     return
   }
@@ -861,7 +884,7 @@ function renderSearch() {
   if (!searchEl) return
   searchEl.hidden = !state.searchOpen
   if (!state.searchOpen) return
-  queryCountEl.textContent = isSearching() ? `${hitCount()} 条` : ''
+  queryCountEl.textContent = isSearching() ? tr(`${hitCount()} 条`, `${hitCount()} found`) : ''
   queryClearEl.hidden = !queryEl.value
   agentEl.classList.toggle('is-active', Boolean(state.agent))
   // Replacing the options would close the menu while it is being used.
@@ -870,8 +893,8 @@ function renderSearch() {
   if (state.agent && !counts.has(state.agent)) counts.set(state.agent, 0)
   const options = [...counts]
     .sort((a, b) => (a[0] === UNKNOWN_AGENT) - (b[0] === UNKNOWN_AGENT) || b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([agent, tasks]) => `<option value="${esc(agent)}">${agent === UNKNOWN_AGENT ? '未识别' : esc(agent)} (${tasks})</option>`)
-  const html = `<option value="">全部 Agent</option>${options.join('')}`
+    .map(([agent, tasks]) => `<option value="${esc(agent)}">${agent === UNKNOWN_AGENT ? tr('未识别', 'Unknown') : esc(agent)} (${tasks})</option>`)
+  const html = `<option value="">${tr('全部 Agent', 'All agents')}</option>${options.join('')}`
   if (html !== shownAgents) agentEl.innerHTML = shownAgents = html
   agentEl.value = state.agent || ''
 }
@@ -908,10 +931,10 @@ function showToast(message) {
 }
 
 function fallbackOpenMessage(node) {
-  if (!node) return '已在 Orca 中打开'
-  if (node.kind === 'bot') return `已在 Orca 中打开：Bot · ${node.name}`
-  if (node.kind === 'session') return `已在 Orca 中打开：会话 · ${short(node.name, 22)}`
-  return `已在 Orca 中打开：Worker 工作区 · ${short(node.name, 20)}`
+  if (!node) return tr('已在 Orca 中打开', 'Opened in Orca')
+  if (node.kind === 'bot') return workerText(`已在 Orca 中打开：Bot · ${node.name}`)
+  if (node.kind === 'session') return workerText(`已在 Orca 中打开：会话 · ${short(node.name, 22)}`)
+  return workerText(`已在 Orca 中打开：Worker 工作区 · ${short(node.name, 20)}`)
 }
 
 function expandAncestors(id) {
@@ -943,7 +966,8 @@ function applySnapshot(snapshot) {
   const key = JSON.stringify({ stats: snapshot.stats, roots: snapshot.roots })
   const changed = key !== state.snapshotKey
   const first = !state.loaded
-  state.snapshot = snapshot
+  state.received = snapshot
+  state.snapshot = localizeSnapshot(snapshot)
   state.snapshotKey = key
   state.loaded = true
   if (first) state.collapsed = allBranchIds(snapshot.roots)
@@ -962,7 +986,7 @@ async function request(name, input) {
   return api.request(name, input || {}, { timeoutMs: name === 'board.get' ? 15_000 : 20_000 })
 }
 
-/** Says how old the board on screen is; a board that was never read has no age to report. */
+/** Kept in Chinese like the worker's own warnings, see warnHtml(). Says how old the board on screen is; a board that was never read has no age to report. */
 function staleWarning(what, generatedAt, error) {
   const age = generatedAt > 0 ? `，数据截至 ${fmtStamp(generatedAt)}` : ''
   return `${what}${age}${error ? ` · ${error}` : ''}`
@@ -1051,7 +1075,7 @@ function startPollingNow() {
 async function handleView(id) {
   const node = findNode(id)
   if (!node) {
-    showToast('找不到该节点，可能已超过 7 天保留期')
+    showToast(workerText('找不到该节点，可能已超过 7 天保留期'))
     return
   }
   try {
@@ -1060,20 +1084,20 @@ async function handleView(id) {
       expandAncestors(id)
       if (doneUnits().some((unit) => unit.id === id && isNew(unit))) markSeen({ since: 0, seen: { [id]: Date.now() } })
       flashRow(id)
-      showToast(result.message || fallbackOpenMessage(node))
+      showToast(workerText(result.message) || fallbackOpenMessage(node))
       void refreshBoard()
     } else {
-      showToast((result && result.error) || '打开失败')
+      showToast(workerText(result && result.error) || tr('打开失败', 'Could not open it'))
     }
   } catch (error) {
-    showToast(`打开失败：${errText(error)}`)
+    showToast(`${tr('打开失败：', 'Could not open it: ')}${workerText(errText(error))}`)
   }
 }
 
 async function handleOpenItem(id) {
   const node = findNode(id)
   if (!node) {
-    showToast('找不到该节点，可能已超过 7 天保留期')
+    showToast(workerText('找不到该节点，可能已超过 7 天保留期'))
     return
   }
   try {
@@ -1081,13 +1105,13 @@ async function handleOpenItem(id) {
     if (result && result.ok) {
       expandAncestors(id)
       flashRow(id)
-      showToast(result.message || '已在 Orca 中打开对应会话与 Item')
+      showToast(workerText(result.message) || tr('已在 Orca 中打开对应会话与 Item', 'Opened its session and Item in Orca'))
       void refreshBoard()
     } else {
-      showToast((result && result.error) || '打开 Item 失败')
+      showToast(workerText(result && result.error) || tr('打开 Item 失败', 'Could not open the Item'))
     }
   } catch (error) {
-    showToast(`打开 Item 失败：${errText(error)}`)
+    showToast(`${tr('打开 Item 失败：', 'Could not open the Item: ')}${workerText(errText(error))}`)
   }
 }
 
@@ -1234,7 +1258,7 @@ async function saveReview() {
     state.review = mergeReview(state.review, stored)
     await window.orca.storage.set(REVIEW_KEY, state.review)
   } catch (error) {
-    showToast(`已标为已读，但没能保存：${errText(error)}`)
+    showToast(`${tr('已标为已读，但没能保存：', 'Marked as read, but not saved: ')}${errText(error)}`)
   }
 }
 
@@ -1246,7 +1270,7 @@ function markAllSeen() {
     ? { since: 0, seen: Object.fromEntries(fresh.map((unit) => [unit.id, unit.finishedAt])) }
     : { since: Math.max(...fresh.map((unit) => unit.finishedAt)), seen: {} })
   renderAll()
-  showToast(`已将 ${fresh.length} 条标为已读`)
+  showToast(tr(`已将 ${fresh.length} 条标为已读`, `Marked ${fresh.length} as read`))
 }
 
 async function loadTheme() {
@@ -1269,7 +1293,47 @@ async function toggleTheme() {
   try {
     await window.orca.storage.set(THEME_KEY, state.theme)
   } catch (error) {
-    showToast(`主题已切换，但没能保存：${errText(error)}`)
+    showToast(`${tr('主题已切换，但没能保存：', 'Theme switched, but not saved: ')}${errText(error)}`)
+  }
+}
+
+/** Everything on screen, including the parts that are never re-rendered. */
+function applyLang() {
+  document.documentElement.lang = tr('zh-CN', 'en')
+  document.title = tr('运行线程', 'Threads')
+  treeEl.ariaLabel = tr('运行线程树', 'Threads')
+  footEl.innerHTML = footHtml()
+  if (searchEl) {
+    queryEl.placeholder = tr('搜任务、Bot、项目、模型', 'Task, Bot, project, model')
+    queryEl.ariaLabel = tr('搜索任务', 'Search tasks')
+    queryClearEl.title = queryClearEl.ariaLabel = tr('清空关键词', 'Clear the keyword')
+    agentEl.title = agentEl.ariaLabel = tr('按 Agent 筛选', 'Filter by agent')
+  }
+  if (state.received) state.snapshot = localizeSnapshot(state.received)
+  renderAll()
+}
+
+async function loadLang() {
+  try {
+    const stored = await window.orca.storage.get(LANG_KEY)
+    // A click made while this was loading wins.
+    if (langChosen || !LANGS.includes(stored) || stored === i18n.lang) return
+    i18n.lang = stored
+  } catch {
+    // Without storage the panel simply opens in Chinese.
+    return
+  }
+  applyLang()
+}
+
+async function toggleLang() {
+  langChosen = true
+  i18n.lang = i18n.lang === 'zh' ? 'en' : 'zh'
+  applyLang()
+  try {
+    await window.orca.storage.set(LANG_KEY, i18n.lang)
+  } catch (error) {
+    showToast(`${tr('语言已切换，但没能保存：', 'Language switched, but not saved: ')}${errText(error)}`)
   }
 }
 
@@ -1306,6 +1370,10 @@ function bindEvents() {
     }
     if (target.dataset.stub === 'theme') {
       void toggleTheme()
+      return
+    }
+    if (target.dataset.stub === 'lang') {
+      void toggleLang()
       return
     }
     if (target.dataset.stub === 'status') {
@@ -1420,6 +1488,8 @@ function boot() {
   hostScheme = ['light', 'dark'].find((scheme) => document.documentElement.classList.contains(scheme)) || null
   bindEvents()
   renderAll()
+  // Asked for first, so the panel is not shown in the other language before.
+  void loadLang()
   void loadTheme()
   // Never keep the panel hidden for a slow read.
   setTimeout(applyTheme, 300)
