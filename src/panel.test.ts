@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
-function loadPanel(options: { storedTheme?: unknown; storedLang?: unknown; hostScheme?: string; storageFails?: boolean; asOpened?: boolean } = {}) {
+function loadPanel(options: { storedTheme?: unknown; storedLang?: unknown; language?: string; hostScheme?: string; storageFails?: boolean; asOpened?: boolean } = {}) {
   const makeEl = () => ({
     innerHTML: '',
     scrollTop: 0,
@@ -25,6 +25,7 @@ function loadPanel(options: { storedTheme?: unknown; storedLang?: unknown; hostS
   }
   const context: any = {
     console,
+    navigator: { language: options.language ?? 'zh-CN' },
     setTimeout,
     clearTimeout,
     setInterval: () => 0,
@@ -998,7 +999,7 @@ const CHINESE = /[\u4e00-\u9fff「」（），：；。]/
 const clickLang = (panel: ReturnType<typeof loadPanel>) =>
   panel.listeners.click![0]!({ target: { closest: () => ({ dataset: { stub: 'lang' } }) } })
 
-test('语言：点按钮切换并保存，下次打开沿用；存储值无效时用中文', async () => {
+test('语言：点按钮切换并保存，下次打开沿用；存储值无效时按系统语言', async () => {
   const panel = loadPanel()
   await settle()
   const head = () => panel.els.head!.innerHTML
@@ -1033,6 +1034,19 @@ test('语言：点按钮切换并保存，下次打开沿用；存储值无效�
   await settle()
   assert.ok(failing.els.head!.innerHTML.includes('>Threads</span>'))
   assert.equal((failing.els.toast as any).textContent, 'Language switched, but not saved: 磁盘已满')
+})
+
+test('没选过语言时跟随系统首选语言，选过的始终优先', async () => {
+  const open = async (options: Parameters<typeof loadPanel>[0]) => {
+    const { context, els } = loadPanel(options)
+    await settle()
+    return [vm.runInContext('i18n.lang', context), els.foot!.innerHTML.includes('Read-only')]
+  }
+  for (const language of ['zh-CN', 'zh-TW', 'zh-Hans-CN', 'zh', 'ZH-cn']) assert.deepEqual(await open({ language }), ['zh', false], language)
+  for (const language of ['en-US', 'en-CN', 'ja-JP', 'de', 'zha', '']) assert.deepEqual(await open({ language }), ['en', true], language)
+  assert.deepEqual(await open({ language: 'en-US', storedLang: 'zh' }), ['zh', false])
+  assert.deepEqual(await open({ language: 'zh-CN', storedLang: 'en' }), ['en', true])
+  assert.deepEqual(await open({ language: 'en-US', storedLang: 'fr' }), ['en', true])
 })
 
 test('英文界面各视图不残留中文，用户自己的名称不变，切换即时生效', async () => {

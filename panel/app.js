@@ -1320,7 +1320,7 @@ async function loadLang() {
     if (langChosen || !LANGS.includes(stored) || stored === i18n.lang) return
     i18n.lang = stored
   } catch {
-    // Without storage the panel simply opens in Chinese.
+    // Without storage the panel simply opens in the system's language.
     return
   }
   applyLang()
@@ -1483,11 +1483,10 @@ function bindEvents() {
 
 function boot() {
   if (!treeEl || !headEl || !warnEl || !footEl || !toastEl) return
-  footEl.innerHTML = footHtml()
   // Orca marks its scheme as a class on <html> and reports later changes as events.
   hostScheme = ['light', 'dark'].find((scheme) => document.documentElement.classList.contains(scheme)) || null
   bindEvents()
-  renderAll()
+  applyLang()
   // Asked for first, so the panel is not shown in the other language before.
   void loadLang()
   void loadTheme()
