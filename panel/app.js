@@ -29,11 +29,13 @@ const state = {
   warnings: [],
   collapsed: new Set(),
   collapsedBeforeFilter: null,
-  /** null shows everything, otherwise one status from the tiles. */
-  filter: null,
+  /** null shows the whole tree, otherwise the tile that is on. The panel opens with what was active last. */
+  filter: 'recent',
   flash: null,
   /** In the finished list: branches whose fold state differs from their default, see isCollapsed(). */
-  doneToggled: new Set(),
+  listToggled: new Set(),
+  /** How far back 最近活跃 looks; a key of RANGES, not kept when the panel closes. */
+  range: 'yesterday',
   /** In the finished list: hide what was already looked at. Off again whenever a filter changes. */
   unreadOnly: false,
   /** Search on top of the filter. Closing it clears both conditions, so none can stay on unseen. */
@@ -196,10 +198,67 @@ function findNode(id) {
   return path ? path[path.length - 1] : null
 }
 
+/** Calendar days, because that is how one looks for something; 7 days is as long as tasks are kept. */
+const RANGES = {
+  hour: { label: '1 小时', phrase: '最近 1 小时' },
+  today: { label: '今天', phrase: '今天' },
+  yesterday: { label: '昨天起', phrase: '昨天以来' },
+  week: { label: '7 天', phrase: '最近 7 天' },
+}
+
+function rangeStart(range, now = Date.now()) {
+  if (range === 'hour') return now - 3_600_000
+  if (range === 'week') return now - 7 * 86_400_000
+  const today = new Date(now)
+  return new Date(today.getFullYear(), today.getMonth(), today.getDate() - (range === 'yesterday' ? 1 : 0)).getTime()
+}
+
+/** Running and queued tasks are active now, however long ago they started. */
+function activityOf(node) {
+  if (node.status === 'working' || node.status === 'queued') return Infinity
+  return (node.status === 'done' ? node.finishedAt : node.activityAt || node.startedAt) || 0
+}
+
+function isRecent(node) {
+  return activityOf(node) >= rangeStart(state.range)
+}
+
+/** When anything on the board was last active, whatever the range; 0 without tasks. */
+function lastActivity() {
+  let at = 0
+  for (const root of state.snapshot.roots || []) walk(root, (node) => { if (isTask(node)) at = Math.max(at, activityOf(node)) })
+  return at
+}
+
+/** Something still running has no last activity yet: that is now. */
+function lastActivityText(at) {
+  return at === Infinity ? '刚刚' : fmtFinished(at, Date.now())
+}
+
+function recentCount() {
+  let recent = 0
+  for (const root of state.snapshot.roots || []) walk(root, (node) => { if (isTask(node) && isRecent(node)) recent += 1 })
+  return recent
+}
+
+/** Same tree, but on every level whatever was active last comes first. */
+function byActivity(nodes) {
+  const latest = (node) => {
+    let at = 0
+    walk(node, (n) => { if (isTask(n)) at = Math.max(at, activityOf(n)) })
+    return at
+  }
+  return nodes
+    .map((node) => ({ at: latest(node), node: { ...node, children: byActivity(node.children || []) } }))
+    .sort((a, b) => (a.at === b.at ? 0 : b.at > a.at ? 1 : -1))
+    .map((entry) => entry.node)
+}
+
 function matchesFilter(node, filter) {
   if (!filter) return node.kind !== 'pseudo'
   // Same scope as count(): a container's derived status is not a task.
   if (node.kind !== 'session' && node.kind !== 'worker') return false
+  if (filter === 'recent') return isRecent(node)
   return node.status === filter || (filter === 'waiting' && node.status === 'blocked')
 }
 
@@ -250,15 +309,22 @@ function filterRoots(roots, filter, search, above = '') {
   return (roots || []).map((root) => visit(root, above)).filter(Boolean)
 }
 
-/**
- * What gets reviewed: a finished session, its Workers inside it. A finished Worker is listed on its
- * own only when no session owns it; those of a session still going belong to unfinished work.
- */
-function doneUnits() {
+/** Finished and waiting tasks are listed by time; the other views keep the hierarchy. */
+function isListView() {
+  return state.filter === 'done' || state.filter === 'waiting_external'
+}
+
+/** Views whose rows come and go by themselves, so they have default folds of their own. */
+function hasOwnFolds() {
+  return isListView() || state.filter === 'recent'
+}
+
+/** Tasks of one status without the hierarchy around them; each names where it belongs instead. */
+function unitsOf(status) {
   const units = []
   const visit = (node, origin) => {
     if (node.kind === 'session' || node.kind === 'worker') {
-      if (node.status === 'done') units.push({ ...node, unit: true, origin: origin.join(' › ') })
+      if (node.status === status) units.push({ ...node, unit: true, origin: origin.join(' › ') })
       return
     }
     // The outer container of workspace groups says nothing about where a task belongs.
@@ -266,7 +332,36 @@ function doneUnits() {
     for (const child of node.children || []) visit(child, path)
   }
   for (const root of state.snapshot.roots || []) visit(root, [])
-  return units.sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0))
+  return units
+}
+
+/**
+ * What gets reviewed: a finished session, its Workers inside it. A finished Worker is listed on its
+ * own only when no session owns it; those of a session still going belong to unfinished work.
+ */
+function doneUnits() {
+  return unitsOf('done').sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0))
+}
+
+/** Only sessions wait for something external, and never with a Worker still going: finished ones are left out. */
+function waitUnits() {
+  return unitsOf('waiting_external')
+    .map((unit) => ({ ...unit, children: [] }))
+    .sort((a, b) => (a.startedAt || Infinity) - (b.startedAt || Infinity) || 0)
+}
+
+/** The waiting list: longest wait first, so what may have been forgotten comes up on top. */
+function waitSections(now = Date.now()) {
+  const day = 24 * 3_600_000
+  const sections = [
+    { id: 'wait:long', name: '3 天以上', until: now - 3 * day },
+    { id: 'wait:days', name: '1–3 天', until: now - day },
+    { id: 'wait:day', name: '1 天内', until: Infinity },
+  ].map((section) => ({ ...section, kind: 'section', children: [] }))
+  for (const unit of listedUnits()) {
+    sections.find((section) => (unit.startedAt || Infinity) <= section.until).children.push(unit)
+  }
+  return sections.filter((section) => section.children.length > 0)
 }
 
 /** The finished list: newest first, split by how long ago. */
@@ -298,17 +393,21 @@ function isNew(node) {
 
 function displayedRoots() {
   if (state.filter === 'done') return doneSections()
+  if (state.filter === 'waiting_external') return waitSections()
   return shownTree()
 }
 
 function shownTree(search = currentSearch()) {
   const roots = state.snapshot.roots || []
-  return state.filter || isSearching(search) ? filterRoots(roots, state.filter, search) : roots
+  if (!state.filter && !isSearching(search)) return roots
+  const kept = filterRoots(roots, state.filter, search)
+  return state.filter === 'recent' ? byActivity(kept) : kept
 }
 
-/** What the finished list shows, before it is split into sections. */
+/** What a list view shows, before it is split into sections. */
 function listedUnits(search = currentSearch()) {
-  const units = state.unreadOnly ? doneUnits().filter(isNew) : doneUnits()
+  const all = state.filter === 'waiting_external' ? waitUnits() : doneUnits()
+  const units = state.unreadOnly ? all.filter(isNew) : all
   if (!isSearching(search)) return units
   return units.map((unit) => filterRoots([unit], null, search, foldText(unit.origin))[0]).filter(Boolean)
 }
@@ -318,7 +417,7 @@ function agentCounts() {
   const search = { ...currentSearch(), agent: null }
   const counts = new Map()
   const add = (agent) => counts.set(agent, (counts.get(agent) || 0) + 1)
-  if (state.filter === 'done') {
+  if (isListView()) {
     for (const unit of listedUnits(search)) {
       const agents = new Set()
       walk(unit, (node) => { if (node.hit !== false) agents.add(agentOf(node)) })
@@ -331,7 +430,7 @@ function agentCounts() {
 }
 
 function hitCount() {
-  if (state.filter === 'done') return listedUnits().length
+  if (isListView()) return listedUnits().length
   let hits = 0
   for (const root of shownTree()) walk(root, (node) => { if (isTask(node) && node.hit !== false) hits += 1 })
   return hits
@@ -340,7 +439,7 @@ function hitCount() {
 /** 遍历可见任务树。状态分组按会话和 Worker 各自的状态计数，容器不计入。 */
 function count(node) {
   const out = {
-    liveSessions: 0, working: 0, workingSessions: 0, workingWorkers: 0, queued: 0, done: 0,
+    liveSessions: 0, working: 0, workingSessions: 0, workingWorkers: 0, done: 0,
     waiting: 0, waitingExternal: 0, waitingSince: null,
   }
   walk(node, (n) => {
@@ -351,7 +450,6 @@ function count(node) {
       if (n.kind === 'session') out.workingSessions += 1
       else out.workingWorkers += 1
     } else if (n.status === 'done') out.done += 1
-    else if (n.status === 'queued') out.queued += 1
     else if (n.status === 'waiting_external') out.waitingExternal += 1
     else if (n.status === 'waiting' || n.status === 'blocked') {
       out.waiting += 1
@@ -365,12 +463,13 @@ function totalStats(roots) {
   return count({ kind: 'pseudo', children: roots || [] })
 }
 
-/** Finished tasks arrive while their list is open, so there only departures from the default are kept. */
+/** Tasks arrive while such a view is open, so there only departures from the default are kept. */
 function isCollapsed(node) {
-  if (state.filter !== 'done') return state.collapsed.has(node.id)
+  if (!hasOwnFolds()) return state.collapsed.has(node.id)
   // A session listed only for a Worker inside it opens, or the match would stay out of sight.
-  const byDefault = (node.unit === true && node.hit !== false) || node.folded === true
-  return byDefault !== state.doneToggled.has(node.id)
+  const holdsWorkers = node.unit === true || (state.filter === 'recent' && node.kind === 'session')
+  const byDefault = (holdsWorkers && node.hit !== false) || node.folded === true
+  return byDefault !== state.listToggled.has(node.id)
 }
 
 function anyExpanded(roots) {
@@ -444,17 +543,32 @@ function groupSummary(counts) {
   return `运行中 ${counts.working} · 等待中 ${counts.waitingExternal} · 等你处理 ${counts.waiting}`
 }
 
+/** In the waiting list the reason matters most, so it gets lines of its own; the heading already says 等待中. */
+function waitUnitSubHtml(node) {
+  const reason = { ...node, waitNote: String(node.waitNote || '').replace(/^等待中\s*/, '') }
+  const note = reason.waitNote ? `<div class="unit-wait" title="${esc(reason.waitNote)}">${waitNoteInnerHtml(reason)}</div>` : ''
+  const about = [node.origin, node.agent].filter(Boolean).join(' · ')
+  const parts = [esc(node.origin), node.agent ? `<span class="agent-model">${esc(node.agent)}</span>` : '']
+  return `${note}<div class="unit-origin" title="${esc(about)}">${parts.filter(Boolean).join(' · ')}</div>`
+}
+
+function workersInside(node) {
+  let workers = 0
+  for (const child of node.children || []) walk(child, (n) => { if (n.kind === 'worker') workers += 1 })
+  return workers
+}
+
 function subHtml(node) {
   if (node.kind === 'bot') {
     const s = node.counts || count(node)
     const status = s.liveSessions > 0 ? `<div>${kindTag('bot', 'Bot')} · ${s.liveSessions} 个会话在跑</div>` : ''
     return `${status}<div class="workspace-summary">${groupSummary(s)}</div>`
   }
+  if (node.unit && node.status === 'waiting_external') return waitUnitSubHtml(node)
   if (node.unit) {
     const parts = [kindTag(node.kind, node.kind === 'session' ? '会话' : 'Worker')]
     if (node.agent) parts.push(`<span class="agent-model">${esc(node.agent)}</span>`)
-    let workers = 0
-    for (const child of node.children || []) walk(child, (n) => { if (n.kind === 'worker') workers += 1 })
+    const workers = workersInside(node)
     // A search leaves only the matching Workers.
     if (workers > 0) parts.push(`${node.hit === undefined ? '含' : '匹配'} ${workers} 个 Worker`)
     // One line of its own: the project comes first and stays readable when a long workspace name is cut.
@@ -480,6 +594,9 @@ function subHtml(node) {
     } else if (extra.length) {
       html += ` · ${extra.map((part) => esc(part)).join(' · ')}`
     }
+    // Their Workers start folded there, so say that there are some.
+    const workers = state.filter === 'recent' ? workersInside(node) : 0
+    if (workers > 0) html += ` · ${workers} 个 Worker`
     if (node.waitNote) {
       const noteClass = node.status === 'waiting_external' ? 'wait-note wait-hold' : 'wait-note'
       html += ` · <span class="${noteClass}" title="${esc(node.waitNote)}">${waitNoteInnerHtml(node)}</span>`
@@ -549,7 +666,8 @@ function nodeHtml(node) {
 function tileHtml(status, label, value, title, sub) {
   const active = state.filter === status
   // An active tile stays clickable at zero, otherwise its filter could not be switched off here.
-  const disabled = value === 0 && !active
+  // 最近活跃 also stays: at zero, a longer range is what is needed.
+  const disabled = value === 0 && !active && status !== 'recent'
   const hint = active ? '再点一次显示全部任务' : (disabled ? '' : '点击只看这些任务')
   const text = [title, hint].filter(Boolean).join('；')
   return `<button class="tile t-${status}${value > 0 ? ' has-value' : ''}${active ? ' is-active' : ''}" type="button"` +
@@ -564,11 +682,13 @@ function tilesHtml(stats) {
     : ''
   const fresh = doneUnits().filter(isNew).length
   const unseen = fresh > 0 ? `<span class="tile-sub">未读 ${fresh}</span>` : ''
+  const last = lastActivity()
+  const active = last > 0 ? `<span class="tile-sub" data-active-at="${last}">${lastActivityText(last)}</span>` : ''
   return '<div class="p-tiles" role="group" aria-label="任务状态统计">' +
+    tileHtml('recent', '最近活跃', recentCount(), `${RANGES[state.range].phrase}有活动的任务，不分状态，正在运行和排队的始终算在内；下方是最近一次活动的时间`, active) +
     tileHtml('waiting', '等你处理', stats.waiting, '需要你回答或批准的会话与 Worker', longest) +
     tileHtml('working', '运行中', stats.working, `会话 ${stats.workingSessions} · Worker ${stats.workingWorkers}（Worker 在跑时，其所属会话也计入）`) +
     tileHtml('waiting_external', '等待中', stats.waitingExternal, '在等外部条件，不需要你处理') +
-    tileHtml('queued', '排队中', stats.queued, '尚未真正开始运行的 Worker') +
     tileHtml('done', '已完成', stats.done, '最近 7 天内完成的任务，与下方「今日完成」口径不同' + (fresh > 0 ? `；其中 ${fresh} 条完成后还没看过` : ''), unseen) +
   '</div>'
 }
@@ -602,6 +722,15 @@ function doneBarHtml() {
   return `<div class="p-done"><span title="${title}">共 ${doneUnits().length} 条</span><span class="p-spacer"></span>${unread}${seenAll}</div>`
 }
 
+function recentBarHtml() {
+  if (state.filter !== 'recent') return ''
+  const choices = Object.keys(RANGES).map((range) => {
+    const on = range === state.range
+    return `<button class="${on ? 'is-active' : ''}" type="button" data-stub="range" data-range="${range}" aria-pressed="${on ? 'true' : 'false'}">${RANGES[range].label}</button>`
+  })
+  return `<div class="p-range" role="group" aria-label="最近活跃的时间范围">${choices.join('')}</div>`
+}
+
 function themeButtonHtml() {
   const title = state.theme === 'dark' ? '切换到浅色' : '切换到深色'
   return `<button class="p-iconbtn" type="button" data-stub="theme" title="${title}" aria-label="${title}">${state.theme === 'dark' ? SVG.sun : SVG.moon}</button>`
@@ -626,7 +755,7 @@ function headHtml(stats, roots) {
       (loaded ? '' : '<span class="p-count">正在读取…</span>') +
       '<span class="p-spacer"></span>' + themeButtonHtml() + searchBtn + collapseBtn +
     '</div>' +
-    (loaded ? tilesHtml(stats) + todayHtml(state.snapshot.stats && state.snapshot.stats.today) + doneBarHtml() : '') +
+    (loaded ? tilesHtml(stats) + todayHtml(state.snapshot.stats && state.snapshot.stats.today) + doneBarHtml() + recentBarHtml() : '') +
   '</div>'
 }
 
@@ -648,14 +777,15 @@ function emptyHtml() {
     '</div>'
 }
 
-const STATUS_LABELS = { waiting: '等你处理', working: '运行中', waiting_external: '等待中', queued: '排队中', done: '已完成' }
+const STATUS_LABELS = { waiting: '等你处理', working: '运行中', waiting_external: '等待中', done: '已完成', recent: '最近活跃' }
 
 function emptyFilteredHtml() {
   if (isSearching()) {
-    const scope = [STATUS_LABELS[state.filter], state.unreadOnly ? '未读' : ''].filter(Boolean).join(' · ')
+    const scope = [STATUS_LABELS[state.filter], state.unreadOnly ? '未读' : '', state.filter === 'recent' ? RANGES[state.range].label : ''].filter(Boolean).join(' · ')
     return `<div class="empty filtered">${SVG.search}` +
       '<div class="empty-title">没有匹配的任务</div>' +
       `<div class="empty-sub">${scope ? `当前只在「${scope}」里找` : '换个关键词或 Agent 试试'}</div>` +
+      (state.filter ? '<button class="pill-btn is-outline" type="button" data-stub="searchAll">在全部任务里找</button>' : '') +
       '<button class="pill-btn is-outline" type="button" data-stub="clearSearch">清空搜索条件</button>' +
       '</div>'
   }
@@ -669,6 +799,12 @@ function emptyFilteredHtml() {
     return `<div class="empty filtered">${SVG.filter}` +
       '<div class="empty-title">还没有整个完成的会话</div>' +
       '<div class="empty-sub">已完成的 Worker 所属会话仍在进行；再点一次上方「已完成」可显示全部任务</div>' +
+      '</div>'
+  }
+  if (state.filter === 'recent') {
+    return `<div class="empty filtered">${SVG.empty}` +
+      `<div class="empty-title">${RANGES[state.range].phrase}没有活动</div>` +
+      (state.range === 'week' ? '' : '<div class="empty-sub">可以在上方换一个更长的时间范围</div>') +
       '</div>'
   }
   const label = STATUS_LABELS[state.filter]
@@ -689,8 +825,9 @@ function renderWarn() {
 
 let shownLayout = ''
 
+/** What time alone can change on screen: which rows there are and in what order, and the 最近活跃 number. */
 function layoutKey(roots) {
-  return state.filter === 'done' ? JSON.stringify(roots.map((section) => [section.id, section.children.map((unit) => unit.id)])) : ''
+  return recentCount() + (hasOwnFolds() ? JSON.stringify(roots, ['id', 'children']) : '')
 }
 
 function renderTree() {
@@ -756,6 +893,10 @@ function updateTicking() {
     const since = Number(el.dataset.waitSince)
     if (Number.isFinite(since)) el.textContent = fmtWait(Date.now() - since)
   }
+  for (const el of headEl.querySelectorAll('[data-active-at]')) {
+    const text = lastActivityText(Number(el.dataset.activeAt))
+    if (text !== el.textContent) el.textContent = text
+  }
 }
 
 function showToast(message) {
@@ -806,7 +947,7 @@ function applySnapshot(snapshot) {
   state.snapshotKey = key
   state.loaded = true
   if (first) state.collapsed = allBranchIds(snapshot.roots)
-  // Finished tasks move between the time sections even when nothing else changes.
+  // Tasks move between time sections and out of the recent range even when nothing else changes.
   if (changed || first || layoutKey(displayedRoots()) !== shownLayout) renderAll()
 }
 
@@ -956,17 +1097,17 @@ function toggleId(ids, id) {
 }
 
 function toggleCollapse(id) {
-  toggleId(state.filter === 'done' ? state.doneToggled : state.collapsed, id)
+  toggleId(hasOwnFolds() ? state.listToggled : state.collapsed, id)
   renderAll()
 }
 
 function toggleAll() {
   const roots = displayedRoots()
   const expanded = anyExpanded(roots)
-  if (state.filter === 'done') {
+  if (hasOwnFolds()) {
     for (const root of roots) {
       walk(root, (node) => {
-        if (node.children && node.children.length && isCollapsed(node) !== expanded) toggleId(state.doneToggled, node.id)
+        if (node.children && node.children.length && isCollapsed(node) !== expanded) toggleId(state.listToggled, node.id)
       })
     }
   } else state.collapsed = expanded ? allBranchIds(roots) : new Set()
@@ -982,6 +1123,14 @@ function toggleFilter(filter) {
   })
 }
 
+/** Folds the user changed stay as they are: it is the same view, only longer or shorter. */
+function chooseRange(range) {
+  if (!Object.hasOwn(RANGES, range) || range === state.range) return
+  state.range = range
+  treeEl.scrollTop = 0
+  renderAll()
+}
+
 function toggleUnreadOnly() {
   refilter(() => { state.unreadOnly = !state.unreadOnly })
 }
@@ -989,11 +1138,11 @@ function toggleUnreadOnly() {
 /** Applies a change of conditions. Matches are shown unfolded; without any the earlier folds return. */
 function refilter(change) {
   const before = isFiltered()
-  // A scroll position means nothing in the finished list or among search results, and vice versa.
-  const relaid = () => state.filter === 'done' || isSearching()
+  // A scroll position means nothing in a view ordered differently or among search results, and vice versa.
+  const relaid = () => hasOwnFolds() || isSearching()
   const wasRelaid = relaid()
   change()
-  state.doneToggled = new Set()
+  state.listToggled = new Set()
   if (wasRelaid || relaid()) treeEl.scrollTop = 0
   if (isFiltered()) {
     if (!before) state.collapsedBeforeFilter = state.collapsed
@@ -1174,6 +1323,17 @@ function bindEvents() {
     }
     if (target.dataset.stub === 'unreadOnly') {
       toggleUnreadOnly()
+      return
+    }
+    if (target.dataset.stub === 'searchAll') {
+      refilter(() => {
+        state.unreadOnly = false
+        state.filter = null
+      })
+      return
+    }
+    if (target.dataset.stub === 'range') {
+      chooseRange(target.dataset.range)
       return
     }
     if (target.dataset.stub === 'seenAll') {

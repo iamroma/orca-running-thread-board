@@ -25,6 +25,9 @@ export type BoardViewNode = {
   createdAt?: number | null
   /** Epoch milliseconds; only for ticking live nodes (workers/queued are omitted when unset). */
   startedAt?: number | null
+  /** Last activity (epoch ms) of a waiting task. The others do without: finished ones have `finishedAt`,
+   *  running ones are active now, and a value moving on every read would redraw the panel for nothing. */
+  activityAt?: number | null
   /** Whole seconds; present on finished nodes. */
   durationSec?: number | null
   /** Finished nodes only (epoch ms). For a session this is its last activity, the closest Orca reports. */

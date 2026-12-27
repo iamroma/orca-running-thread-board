@@ -74,6 +74,8 @@ export type ObservedSession = {
   waitNote: string | null
   /** Open item backing waitNote, when the note names a real positive item number. */
   waitItem?: WaitItemTarget | null
+  /** When the item behind an external wait began waiting; the session itself went quiet earlier or later. */
+  waitingSince?: number | null
   agent: string | null
   model: string | null
   workspace: string | null
@@ -91,6 +93,8 @@ export type ObservedSession = {
 }
 
 export type ObservedWorker = {
+  /** When its agent last did something, as far as Orca lists that agent. */
+  activityAt?: number | null
   dispatchId: string
   taskId: string | null
   runId: string | null
@@ -557,6 +561,7 @@ export function buildObservation(input: ObservationInput): Observation {
     let status: ObservedSession['status'] = agentWorking ? 'working' : 'done'
     let waitNote: string | null = null
     let waitItem: WaitItemTarget | null = null
+    let waitingSince: number | null = null
     if (needsYouNote || agentWaiting) {
       status = 'waiting'
       waitNote = needsYouNote || '等待你处理'
@@ -566,7 +571,9 @@ export function buildObservation(input: ObservationInput): Observation {
       // item keeps it active as 等待中 instead of letting it fall into done.
       status = 'waiting_external'
       waitNote = externalNote
-      waitItem = waitItemTarget(waitingExternalLeadItem(externalItems), bot?.id ?? null)
+      const lead = waitingExternalLeadItem(externalItems)
+      waitItem = waitItemTarget(lead, bot?.id ?? null)
+      waitingSince = lead?.waitAt ?? null
     }
     const modelInfo = input.sessionModels?.[sessionId]
     const agentName = str(agent?.agent) ?? str(modelInfo?.provider)
@@ -591,6 +598,7 @@ export function buildObservation(input: ObservationInput): Observation {
       status,
       waitNote,
       waitItem,
+      waitingSince,
       agent: agentName,
       model: modelName,
       workspace,
@@ -707,6 +715,7 @@ export function buildObservation(input: ObservationInput): Observation {
       status,
       waitNote,
       startedAt,
+      activityAt: assigneeActivityAt,
       finishedAt,
       createdAt,
       worktreeId,

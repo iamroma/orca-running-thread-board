@@ -1,6 +1,6 @@
 # orca-running-thread-board
 
-> **English quickstart** — `orca-running-thread-board` is an Orca sidebar plugin that shows a live, hierarchical board of Orca bots, sessions, and workers (including nested workers), with agent and model labels. The direct-workspace group stays on top and is split by project / worktree (same-name workspaces show their path), with bots below; every group shows a `运行中 / 等待中 / 等你处理` summary. The board is rebuilt from Orca on every refresh, so finished tasks appear even if nobody was watching; they stay for 7 days. It only reads local Orca data and makes no network requests. Zero npm dependencies; requires Orca >= 1.4.248 (plugin API 1). Install with `orca plugin install iamroma/orca-running-thread-board@v0.5.2` (or without the version for the latest `vX.Y.Z` tag), then approve the trusted-worker plugin. Open it from the right sidebar as「运行线程」— it starts fully collapsed; expand groups with the chevrons or the top-right expand-all button, and use the filter button to show only live/waiting tasks. Licensed under MIT.
+> **English quickstart** — `orca-running-thread-board` is an Orca sidebar plugin that shows a live, hierarchical board of Orca bots, sessions, and workers (including nested workers), with agent and model labels. The direct-workspace group stays on top and is split by project / worktree (same-name workspaces show their path), with bots below; every group shows a `运行中 / 等待中 / 等你处理` summary. The board is rebuilt from Orca on every refresh, so finished tasks appear even if nobody was watching; they stay for 7 days. It only reads local Orca data and makes no network requests. Zero npm dependencies; requires Orca >= 1.4.248 (plugin API 1). Install with `orca plugin install iamroma/orca-running-thread-board@v0.5.2` (or without the version for the latest `vX.Y.Z` tag), then approve the trusted-worker plugin. Open it from the right sidebar as「运行线程」— it opens on「最近活跃」(tasks active since yesterday, latest first); click a tile to show only one status, or the selected tile again for the whole tree, and expand groups with the chevrons or the top-right expand-all button. Licensed under MIT.
 
 ![把精力留给等你的事：运行线程看板分层显示运行中与等你处理的任务](images/cover.png)
 
@@ -39,7 +39,7 @@ Bot                        ← 按最早任务创建时间排下面
 └─ 会话 → Worker → 子 Worker
 ```
 
-- **顶部五格统计**：`等你处理`（大于 0 时数字变琥珀色，并显示最久等待时长）、`运行中`、`等待中`、`排队中`、`已完成`。会话与各层 Worker 各自计入，每个任务只落在一格；点一格只看这类任务，选中的格子带底色和边框，再点一次恢复。`已完成` 下方的 `未读 N` 是完成后还没看过的条数。
+- **顶部五格统计**：`最近活跃`（打开面板时默认选中，下方是最近一次活动的时间，有任务在跑就是 `刚刚`）、`等你处理`（大于 0 时数字变琥珀色，并显示最久等待时长）、`运行中`、`等待中`、`已完成`。会话与各层 Worker 各自计入；后四格按状态分，互不重叠，`最近活跃` 不分状态，会和它们重复；点一格只看这类任务，选中的格子带底色和边框，再点一次显示完整的树。`已完成` 下方的 `未读 N` 是完成后还没看过的条数。
 - **行尾时间**：运行中是计时，等待类是 `已等 18m`，已完成是 `2 小时前` / `昨天 15:20`；悬停看准确时间和耗时。
 - **今日小结**：`今日完成 Worker N · 会话 N · Worker 耗时中位数 …`，从本机当天 0 点算起。
 - **右上角三个按钮**：深色 / 浅色切换（默认浅色，会记住选择）、搜索与按 Agent 筛选、「全部展开 / 全部折叠」。
@@ -50,10 +50,13 @@ Bot                        ← 按最早任务创建时间排下面
 
 | 想做什么 | 怎么操作 |
 | --- | --- |
-| 展开查看某个 Bot 或文件夹 | 首次打开默认全部折叠；点 Bot、文件夹或时间分段的整行即可展开 / 收起；会话与 Worker 有下级时点行左侧 `›`。也可以点右上角「全部展开 / 全部折叠」。 |
-| 只看还在跑 / 等待的任务 | 点顶部「运行中」或「等待中」格子，只留下这类任务并自动展开；再点一次恢复完整树和原折叠状态。 |
+| 展开查看某个 Bot 或文件夹 | 完整的树默认全部折叠；点 Bot、文件夹或时间分段的整行即可展开 / 收起；会话与 Worker 有下级时点行左侧 `›`。也可以点右上角「全部展开 / 全部折叠」。 |
+| 只看还在跑的任务 | 点顶部「运行中」格子，只留下这类任务并自动展开；再点一次恢复完整树和原折叠状态。 |
+| 看哪些等得太久、该回头看了 | 点顶部「等待中」：等得最久的在最上面，每条写明在等什么、属于哪个 Bot；想只看某个 Bot，搜它的名字。 |
 | 一眼查有没有事等你 | 看顶部「等你处理」的琥珀色数字，点一下就只剩这些任务并自动展开；也可以看对应 Bot / 文件夹行的 `等你处理 N` 汇总。 |
 | 打开某个会话或 Worker | 直接点它所在的行；点 Bot 头像打开 Bot 的聊天。 |
+| 看最近在忙哪些项目 | 打开面板就是「最近活跃」：按树形列出最近有活动的任务，不分状态，最近活动的在前；下方可选 1 小时 / 今天 / 昨天起 / 7 天。 |
+| 看完整的树 | 再点一次已选中的格子。 |
 | 离开回来后找刚完成的 | 点顶部「已完成」：按完成时间从新到旧分段列出，每个会话一条，Worker 收在里面。带蓝点的是完成后还没看过的，格子上的 `未读 N` 是条数；点「只看未读」只留下这些，点开它或点「全部标为已读」后消失。 |
 | 按名字或 Agent 找任务 | 点右上角放大镜，输入关键词（多个词用空格隔开），或在旁边选 Agent；可以和上面的状态、「只看未读」叠加。按 Esc 清空，再按一次关闭。 |
 | 处理等待中的 Item | 等待备注里的 `Item #N` 可点击：会先跳到对应会话，再在 Orca 右侧栏打开该 Item；也可以直接点整行定位会话 / Worker。 |
@@ -74,7 +77,7 @@ Bot                        ← 按最早任务创建时间排下面
 - **Worker**（第三层，可递归）：该会话派生的 Orca orchestration Worker；Worker 再派生的子 Worker 继续嵌套；行副标题为 `Worker · <provider> · <model>`。
 - **直接工作区（非 Bot）**：会话收在默认折叠的「直接工作区」下。同一 Git 项目的工作区归在项目名下，例如 `jira-bug-extension → main → 会话`。项目只有一个同名工作区时省去重复的项目层。
 - **状态汇总**：Bot 与直接工作区（含项目 / 文件夹组）的行副标题都显示 `运行中 N · 等待中 N · 等你处理 N`，会话与各层 Worker 各自计入；零值也保留显示。已完成 Bot 只保留汇总行，不再显示「Bot · 全部会话已完成」。
-- **默认折叠**：面板首次打开时所有可展开节点默认折叠，可用右上角按钮一键全部展开 / 全部折叠。
+- **默认折叠**：面板打开时选中「最近活跃」；完整的树里所有可展开节点默认折叠，可用右上角按钮一键全部展开 / 全部折叠。
 
 不包含：agent 内部子代理（例如 Claude Code Task 工具）、其他机器 / 配对服务器、远程主机。
 
@@ -95,7 +98,7 @@ Bot                        ← 按最早任务创建时间排下面
 ## 展示顺序
 
 - 每一级兄弟节点（根 / Bot 下会话 / 会话下 Worker / Worker 下嵌套 Worker）都严格按任务真实创建时间（`createdAt`）**正序**：老的在上、新的在下，新任务追加在末尾。
-- 排序只看创建时间，不按运行中 / 等待中 / 等你处理 / 排队中 / 已完成状态重排；状态切换、过滤或折叠都不会让已有节点跳来跳去。
+- 排序只看创建时间，不按运行中 / 等待中 / 等你处理 / 排队中 / 已完成状态重排；状态切换、过滤或折叠都不会让已有节点跳来跳去。例外是「最近活跃」「等待中」「已完成」三个视图，它们按时间排列。
 - 「直接工作区（非 Bot）」伪根固定排在所有 Bot 之前；Bot 之间按最早后代任务的创建时间排序（仍在 7 天内的已完成任务也参与计算，避免跳位）；直接工作区下的项目 / 文件夹组按最早后代任务的创建时间排序。创建时间缺失时，会话回退到最早的 Worker 创建时间或活动时间，并在本次运行期间保持不变。
 
 ## 状态规则
@@ -110,14 +113,15 @@ Bot                        ← 按最早任务创建时间排下面
   - 保持活跃并撑着 Bot 根节点，不进入已完成；备注：`waiting` item 有 `wait.text` 时显示 `等待中 Item #222 · <wait.text>`（空白折叠、截断在约 78 字内），否则 `in_progress` 或无原因时显示 `等待中 Item #227`；多项时附 `等 N 项`。同一 chat 同时有 `waiting` 与 `in_progress` 时优先使用 `waiting` item 的 `wait.text`/原因，若无原因则取确定性的 `in_progress` item；用中性的灰色样式而不是琥珀的「等你处理」。
   - 优先级：`needs_you` → 等你处理；活跃 agent / 活跃或排队 Worker / agent `blocked|waiting` 保持原状态，**不会**被降级为等待中；仅当会话本会落入已完成且还有 `waiting`/`in_progress` item 时才是等待中。同一 chat 同时有 `needs_you` 与 `waiting`/`in_progress` 时显示等你处理。
   - 不在 `agent list` 里的 waiting/needs_you chat 也会按 item 的 chat id/标题在对应 Bot 下合成等待会话；`in_progress` item 可能是旧的非会话 chat，因此仅当 chat 能映射到真实会话或已知非群聊 Bot chat 时才合成，避免为失效的群聊/不存在 chat id 生成幽灵会话。`waiting`/`in_progress` item 解决/状态改变且没有其他活跃状态后正常转入已完成；item 重新出现时会话恢复为等待。`planned` 等其他状态仍不纳入。
-- **排队中**：Worker 处于 queued / pending / starting 等尚未真正运行的状态。
+- **排队中**（只有行尾标签，没有单独的统计格）：Worker 处于 queued / pending / starting 等尚未真正运行的状态。
 - **已完成**：
   - Worker 进入终态（succeeded / failed / stopped / cancelled 等）；
   - 会话自身 agent 已结束、没有任何开放的 `needs_you` / `waiting` / `in_progress` 待办 **且**没有任何活跃的 Worker 后代；
   - Bot / 伪根的会话全部完成。
 - 行尾只显示一个时间，准确时间在悬停提示里：
   - **运行中**：从 `startedAt` 开始跳动的计时（`mm:ss` / `h:mm:ss`）；悬停显示开始时间。
-  - **等你处理 / 等待中**：`已等 18m`，从当前等待状态开始算；悬停显示开始时间。
+  - **等你处理**：`已等 18m`，从当前等待状态开始算；悬停显示开始时间。
+  - **等待中**：同样写作 `已等 18m`，从备注所指 item 开始等待的时间（`wait.at`）算起；`in_progress` 等没有这个时间的，从会话最后活动算起。
   - **已完成**：何时完成，依次写作 `刚刚` / `25 分钟前` / `2 小时前`（今天）/ `昨天 15:20` / `12-20`。会话用最后活动时间近似。悬停显示准确时间和耗时；会话只在本次插件运行期间看到过它运行时才有耗时（Orca 不提供已结束轮次的开始时间）。
 - 刷新失败时继续显示上一次的数据，并提示 `刷新失败，数据截至 15:20 · <原因>`。
 - 会话的 agent 优先取 `agent list` 的 `agent`（缺失时回退本地会话记录里的 `provider`），模型取本地会话记录的 `options.model`；两者都有时显示 `<agent> · <model>`，只有其一时只显示已知项，不会出现空分隔符或 `undefined`。
@@ -132,12 +136,14 @@ Bot                        ← 按最早任务创建时间排下面
   - 打开成功会闪烁该行。
   - 点分组（Bot、项目、文件夹、时间分段）的整行是展开 / 收起；双击的第二下会被忽略，不会重复打开或又收起。
 - **Item #N 跳转**：等待备注里的 `Item #N`（「等你处理 Item #199」/「等待中 Item #199」）是可点击链接；点击后先跳转到对应会话，再通过 Orca 深链 `orca://bot/<botId>?botItem=<N>` 在右侧栏打开对应 Item 事项。点该行其他位置仍是打开会话。
-- **状态统计**（头部五格，兼作图例）：点击后只显示该状态的会话 / Worker 及其祖先链（`已完成` 除外，见下），并自动展开；选另一格即切换，再点当前项恢复完整树和最初的折叠状态。数量为 0 的格子置灰不可点（正在筛选的除外）。`运行中` 悬停显示会话与 Worker 各多少：Worker 在跑时其所属会话也算运行中。`最久` 从当前等待状态的开始时间算起，不一定是待办的提出时间。`已完成` 是最近 7 天内完成的任务，与「今日完成」口径不同。
+- **状态统计**（头部五格，兼作图例）：点击后只显示该状态的会话 / Worker 及其祖先链（`已完成`、`等待中` 和 `最近活跃` 除外，见下），并自动展开；选另一格即切换，再点当前项恢复完整树和最初的折叠状态。数量为 0 的格子置灰不可点（正在筛选的除外）。`运行中` 悬停显示会话与 Worker 各多少：Worker 在跑时其所属会话也算运行中。`最久` 从当前等待状态的开始时间算起，不一定是待办的提出时间。`已完成` 是最近 7 天内完成的任务，与「今日完成」口径不同。
 - **搜索与按 Agent 筛选**（头部，放大镜图标）：打开后出现搜索框和 Agent 下拉。
   - 关键词匹配任务名、所属 Bot / 项目 / 工作区 / 上级会话的名称、agent 和模型；不分大小写和全角半角，多个词要同时满足。不支持拼音和错别字。
   - Agent 只看任务自己用的 agent，不看模型：选 `claude` 不会带出使用 Claude 模型的 opencode。括号里是在其他条件下选它会剩几条，读不到 agent 的归为「未识别」。
-  - 与状态筛选、「只看未读」叠加；结果自动展开并保留上级，搜索框里的条数不含只为保留层级而显示的上级。顶部五格始终是总数。
+  - 与状态筛选、「只看未读」叠加；结果自动展开并保留上级，搜索框里的条数不含只为保留层级而显示的上级。选中某一格时只在那一格里找，没有结果时可点「在全部任务里找」。顶部五格始终是总数。
   - 条件不保存，关闭搜索即清空，并恢复原来的折叠状态。
+- **最近活跃**（打开面板时默认选中）：仍是树，只留所选时间内有活动的任务，每一层都按最近活动排列。正在运行和排队的始终算活跃；已完成的看完成时间（会话看最后活动），其余看最后活动时间。会话里的 Worker 默认收起，只因 Worker 活跃才出现的会话直接展开。可选 1 小时 / 今天 / 昨天起 / 7 天，「今天」「昨天起」从当天 / 前一天 0 点算。格子上的数字随所选时间变化，下方的时间是整个看板最近一次活动，与所选时间无关；所选时间不保存，重新打开面板回到「昨天起」。
+- **等待中列表**：点「等待中」后不显示树，改为等得最久的在前，分为 3 天以上 / 1–3 天 / 1 天内。每个会话一条，等待原因单独成行（最多两行，悬停看更多，超过约 78 字的部分不显示），下面注明所属 Bot 和 agent。
 - **已完成列表**：点「已完成」后不显示树，改为按完成时间从新到旧，分为最近 1 小时 / 今天 / 昨天 / 更早（更早默认收起）。每个已完成的会话一条，注明所属 Bot，或所属项目 › 工作区，其 Worker 收在里面；没有所属会话的 Worker 单独一条；会话还没结束时，里面已完成的 Worker 不列出，所以条数会小于格子上的数字。
 - **未读标记**：会话完成后没有从看板点开过，名称前有蓝点；「只看未读」只列出这些，看过一条就少一条，离开「已完成」后自动关闭；看过后又跑了一轮会重新标记。直接在 Orca 里打开的会话插件无从得知，可用「全部标为已读」清除；搜索或筛选时，它只标记当前列出的。首次使用时，已有的完成任务都算看过。
 - **今日小结**：每次刷新从看板数据现算，不另外存储。统计今天结束且目前仍为已完成的任务；已完成的会话重新运行后会从中移除。会话按最后活动时间近似；耗时中位数只算有真实起止时间的 Worker。部分历史没读完时数量前加 `≥`。

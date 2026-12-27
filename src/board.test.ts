@@ -5,7 +5,7 @@ import {
   buildSnapshot,
   createBoardMemory,
 } from './board.ts'
-import type { Observation } from './collector.ts'
+import type { Observation, ObservedSession } from './collector.ts'
 import { RETENTION_MS } from './retention.ts'
 import { makeObservation, observedBot, observedSession, observedWorker } from './fixtures.ts'
 import type { BoardSnapshot, BoardViewNode } from './protocol.ts'
@@ -370,6 +370,39 @@ test('active worker descendants outrank waiting_external', () => {
   assert.equal(session.status, 'working')
   assert.equal(session.waitNote, null)
   assert.equal(snapshot.stats.waitingExternal, 0)
+})
+
+test('an external wait counts from its item, which never becomes the start of a run', () => {
+  const hour = 3_600_000
+  const show = (sim: ReturnType<typeof simulate>, overrides: Partial<ObservedSession>, now = T0) =>
+    mustFind(sim.refresh(makeObservation({ sessions: [observedSession('s', overrides)] }), now), 'session:s')
+  const waiting = { status: 'waiting_external' as const, activityAt: T0 - hour, startedAt: T0 - hour }
+  assert.equal(show(simulate(), { ...waiting, waitingSince: T0 - 72 * hour }).startedAt, T0 - 72 * hour)
+  assert.equal(show(simulate(), { ...waiting, waitingSince: null }).startedAt, T0 - hour, 'falls back to the last activity')
+
+  const sim = simulate()
+  show(sim, { ...waiting, waitingSince: T0 - 72 * hour })
+  assert.equal(show(sim, { status: 'working', activityAt: T0 }).startedAt, T0 - hour)
+  const done = show(sim, { status: 'done', activityAt: T0 }, T0 + 1_000)
+  assert.equal(done.durationSec, 3600, 'three days of waiting are not three days of work')
+})
+
+test('only waiting tasks report their last activity; a live worker counts what its agent did', () => {
+  const snapshot = simulate().refresh(makeObservation({
+    sessions: [
+      observedSession('wait', { status: 'waiting', activityAt: T0 - 5_000 }),
+      observedSession('sess-1', { activityAt: T0 - 1_000 }),
+    ],
+    workers: [
+      observedWorker('asks', { status: 'waiting', startedAt: T0 - 90_000, activityAt: T0 - 2_000 }),
+      observedWorker('mute', { status: 'waiting', startedAt: T0 - 90_000 }),
+    ],
+  }), T0)
+  const activity = (id: string) => mustFind(snapshot, id).activityAt
+  assert.equal(activity('session:wait'), T0 - 5_000)
+  assert.equal(activity('session:sess-1'), undefined, 'would change on every read and redraw the panel')
+  assert.equal(activity('worker:asks'), T0 - 2_000)
+  assert.equal(activity('worker:mute'), T0 - 90_000)
 })
 
 test('a worker bot unknown to the bot list still gets a root', () => {
