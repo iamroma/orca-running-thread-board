@@ -34,9 +34,11 @@ export type BoardNode = {
   agentLabel: string | null
   /** Real task/session creation time used for stable chronological ordering. */
   createdAt: number
-  /** Latest activity (epoch ms): session activity, or a worker's finish/dispatch time. */
+  /** Latest activity (epoch ms): of the session, or of a live worker's agent; a finished worker's finish. */
   activityAt: number | null
   startedAt: number | null
+  /** Shown instead of `startedAt` while waiting externally; not a start, so it never makes a duration. */
+  waitingSince: number | null
   finishedAt: number | null
   durationSec: number | null
   botId: string | null
@@ -76,6 +78,7 @@ function makeNode(partial: Partial<BoardNode> & { id: string; kind: NodeKind; na
     createdAt: 0,
     activityAt: null,
     startedAt: null,
+    waitingSince: null,
     finishedAt: null,
     durationSec: null,
     botId: null,
@@ -218,6 +221,7 @@ export function buildBoard(
       createdAt: positive(session?.createdAt) ?? 0,
       activityAt: positive(session?.activityAt),
       startedAt: positive(session?.startedAt),
+      waitingSince: positive(session?.waitingSince),
       botId: session?.botId ?? null,
       botName: session?.botName ?? null,
       chatId: session?.chatId ?? null,
@@ -239,7 +243,7 @@ export function buildBoard(
       waitNote: worker.waitNote,
       agentLabel: worker.agentLabel,
       createdAt: positive(worker.createdAt) ?? startedAt ?? now,
-      activityAt: finishedAt ?? startedAt ?? positive(worker.createdAt),
+      activityAt: finishedAt ?? positive(Math.max(startedAt ?? 0, worker.activityAt ?? 0)) ?? positive(worker.createdAt),
       startedAt,
       finishedAt,
       durationSec: startedAt !== null && finishedAt !== null ? seconds(startedAt, finishedAt) : null,
@@ -386,12 +390,13 @@ export function buildSnapshot(board: Board, now: number): BoardSnapshot {
       where: node.where,
       agent: isRoot ? null : node.agentLabel,
       createdAt: node.createdAt,
-      startedAt: showTimer ? node.startedAt : null,
+      startedAt: showTimer ? (node.status === 'waiting_external' ? node.waitingSince : null) ?? node.startedAt : null,
       durationSec: isDone ? node.durationSec : null,
       finishedAt: isDone ? endedAt(node) : null,
       canView: node.kind !== 'pseudo',
       children: (childrenMap.get(node.id) ?? []).sort(compareNodes).map(toView),
     }
+    if (isWaitingFamily(node.status) && !isRoot) view.activityAt = node.activityAt
     if (isWaitingFamily(node.status) && node.kind === 'session' && node.waitItem) view.waitItem = node.waitItem
     if (node.kind === 'bot') {
       view.initial = botInitial(node.name)

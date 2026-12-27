@@ -1016,6 +1016,7 @@ test('in_progress items mark done sessions waiting_external, keep active work an
   const inProg = observation.sessions.find((session) => session.orcaSessionId === 'chat-inprog')
   assert.ok(inProg)
   assert.equal(inProg.status, 'waiting_external')
+  assert.equal(inProg.waitingSince, null, 'an in_progress item does not say since when it waits')
   assert.equal(inProg.waitNote, '等待中 Item #227')
   assert.deepEqual(inProg.waitItem, { botId: 'bot-dev', number: 227 })
   assert.equal(inProg.name, '[demo:alpha:DEMO-104] 主控轮换')
@@ -1141,6 +1142,7 @@ test('waiting items mark done sessions waiting_external, prefer needs_you and sy
   assert.ok(taskDev.waitNote?.startsWith('等待中 Item #222 · SIT 部署租约被 DEMO-101'))
   assert.ok(taskDev.waitNote?.includes('等 2 项'))
   assert.ok(!taskDev.waitNote?.includes('较新的等待文案'))
+  assert.equal(taskDev.waitingSince, 1797933011532, 'the wait counts from the item the note names')
 
   const working = observation.sessions.find((session) => session.orcaSessionId === 'sess-working')
   assert.ok(working)
