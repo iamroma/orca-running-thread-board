@@ -1,6 +1,6 @@
 # orca-running-thread-board
 
-> **English quickstart** — `orca-running-thread-board` is an Orca sidebar plugin that shows a live, hierarchical board of Orca bots, sessions, and workers (including nested workers), with agent and model labels. The direct-workspace group stays on top and is split by project / worktree (same-name workspaces show their path), with bots below; every group shows a `Running / Waiting / Needs you` summary. The board is rebuilt from Orca on every refresh, so finished tasks appear even if nobody was watching; they stay for 7 days. It only reads local Orca data and makes no network requests. Zero npm dependencies; requires Orca >= 1.4.248 (plugin API 1). Install with `orca plugin install iamroma/orca-running-thread-board@v0.5.4` (or without the version for the latest `vX.Y.Z` tag), then approve the trusted-worker plugin. Open it from the right sidebar as `运行线程 · Threads`. It is in English unless your system's first language is Chinese; the `EN` / `中` button at the top right switches, and the choice is remembered. It opens on `Recent` (tasks active since yesterday, latest first); click a tile to show only one status, or the selected tile again for the whole tree, and expand groups with the chevrons or the top-right expand-all button. Licensed under MIT.
+> **English quickstart** — `orca-running-thread-board` is an Orca sidebar plugin that shows a live, hierarchical board of Orca bots, sessions, and workers (including nested workers), with agent and model labels. The direct-workspace group stays on top and is split by project / worktree (same-name workspaces show their path), with bots below; every group shows a `Running / Waiting / Needs you` summary. The board is rebuilt from Orca on every refresh, so finished tasks appear even if nobody was watching; they stay for 7 days. It only reads local Orca data and makes no network requests. Zero npm dependencies; requires Orca >= 1.4.248 (plugin API 1). Install with `orca plugin install iamroma/orca-running-thread-board@v0.5.5` (or without the version for the latest `vX.Y.Z` tag), then approve the trusted-worker plugin. Open it from the right sidebar as `运行线程 · Threads`. It is in English unless your system's first language is Chinese; the `EN` / `中` button at the top right switches, and the choice is remembered. It opens on `Recent` (tasks active since yesterday, latest first); click a tile to show only one status, or the selected tile again for the whole tree, and expand groups with the chevrons or the top-right expand-all button. Licensed under MIT.
 
 ![把精力留给等你的事：运行线程看板分层显示运行中与等你处理的任务](images/cover.png)
 
@@ -17,11 +17,11 @@ Orca 侧栏插件「运行线程看板 · Running Thread Board」：实时、分
 要求 Orca `>= 1.4.248`（pluginApi 1），无外部 npm 依赖、无网络请求。
 
 ```sh
-orca plugin install iamroma/orca-running-thread-board@v0.5.4   # 固定到 v0.5.4 tag 对应的确切提交
+orca plugin install iamroma/orca-running-thread-board@v0.5.5   # 固定到 v0.5.5 tag 对应的确切提交
 orca plugin install iamroma/orca-running-thread-board          # 安装最新 vX.Y.Z tag，同样钉到确切 commit
 ```
 
-插件以 `execution: "trusted-worker"` 运行独立 Node 进程，安装时会先要求审批：不带审批时命令返回 `approval_required`（exit code 3）并列出将授予的权限与指纹，按提示用 `orca plugin install iamroma/orca-running-thread-board@v0.5.4 --approve <fingerprint>` 重跑即可。
+插件以 `execution: "trusted-worker"` 运行独立 Node 进程，安装时会先要求审批：不带审批时命令返回 `approval_required`（exit code 3）并列出将授予的权限与指纹，按提示用 `orca plugin install iamroma/orca-running-thread-board@v0.5.5 --approve <fingerprint>` 重跑即可。
 
 声明权限仅 `storage:own`（保存 Worker 归属缓存、主题与语言选择和已读记录）与 `workspace:write`（只用于点击任务时打开 / 聚焦对象）；数据只读本机 Orca，无网络请求。安装后在 Orca 右侧栏插件里打开「运行线程 · Threads」面板。
 
