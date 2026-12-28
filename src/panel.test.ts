@@ -67,7 +67,7 @@ function loadPanel(options: { storedTheme?: unknown; storedLang?: unknown; langu
     const source = readFileSync(fileURLToPath(new URL(`../panel/${file}`, import.meta.url)), 'utf8')
     vm.runInContext(source, context, { filename: `panel/${file}` })
   }
-  // 面板打开时选中「最近活跃」；多数测试从完整的树开始。
+  // 面板打开时选中「最近」；多数测试从完整的树开始。
   if (!options.asOpened) vm.runInContext('state.filter = null', context)
   return { context, els, listeners, requests, root, saved }
 }
@@ -395,7 +395,7 @@ test('状态统计互不重叠，点击只看该状态，再点一次恢复折�
     .match(new RegExp(`data-status="${status}"[^>]*><span class="tile-num"><i></i>(\\d+)<`))?.[1]
   const tiles = [...els.head.innerHTML.matchAll(/data-status="([^"]+)"/g)].map((match) => match[1])
   assert.deepEqual(tiles, ['recent', 'waiting', 'working', 'waiting_external', 'done'])
-  assert.deepEqual(tiles.map(number), ['5', '2', '2', '0', '1'], '排队中的 Worker 没有自己的格子，但算最近活跃')
+  assert.deepEqual(tiles.map(number), ['5', '2', '2', '0', '1'], '排队中的 Worker 没有自己的格子，但算在「最近」里')
   assert.ok(els.head.innerHTML.includes('会话 1 · Worker 1'), 'running count must be split in the tooltip')
   assert.ok(/data-wait-since="\d+">18m</.test(els.head.innerHTML), 'longest wait must be shown')
   assert.ok(/data-status="waiting_external"[^>]* disabled>/.test(els.head.innerHTML), 'empty tiles are not clickable')
@@ -665,15 +665,16 @@ test('最近活跃按树展示时间范围内的任务，不分状态，最近�
   `, context)
   const folded = shown()
   const tile = () => els.head!.innerHTML.match(/data-status="recent".*?<\/i>(\d+)<.*?<span class="tile-sub"[^>]*>([^<]+)</)!.slice(1).join()
-  assert.equal(tile(), '9,刚刚')
+  assert.equal(tile(), '8,刚刚')
   assert.ok(!els.head!.innerHTML.includes('p-range'))
 
   press({ stub: 'status', status: 'recent' })
-  assert.deepEqual(shown(), ['bot:a', 's:long', 's:20m', 's:wait', 's:quiet', 'w:3h', 'pseudo:workspaces', 'p', 's:5h', 's:20h'],
+  assert.deepEqual(shown(), ['bot:a', 's:long', 's:20m', 's:wait', 's:quiet', 'w:3h', 'pseudo:workspaces', 'p', 's:5h'],
     '只因 Worker 活跃才出现的会话直接展开，其余会话的 Worker 收起')
   assert.ok(els.tree!.innerHTML.includes(' · 2 个 Worker') && els.tree!.innerHTML.includes(' · 1 个 Worker'))
   assert.deepEqual([...els.head!.innerHTML.matchAll(/data-range="(\w+)" aria-pressed="(\w+)">([^<]+)</g)].map((match) => match.slice(1).join()),
-    ['hour,false,1 小时', 'today,false,今天', 'yesterday,true,昨天起', 'week,false,7 天'])
+    ['hour,false,1 小时', 'today,true,今天', 'yesterday,false,昨天起', 'week,false,7 天'], '默认看今天')
+  press({ stub: 'range', range: 'yesterday' })
   press({ toggle: 's:long' })
   assert.ok(shown().includes('w:long') && shown().includes('w:queue'), '跑了很久和排队的也算活跃')
 
@@ -704,7 +705,30 @@ test('最近活跃按树展示时间范围内的任务，不分状态，最近�
   assert.deepEqual(shown(), folded, '其他视图的顺序和折叠不变')
 })
 
-test('打开面板即选中最近活跃；过了时间的任务自己消失，格子写明最近一次活动，再点一次是折叠的完整树', () => {
+test('最近活跃里正在运行的排最前，其中最近开始的在前；会话随里面新开始的 Worker 一起顶上去', () => {
+  const { context, els } = loadPanel()
+  const rows = () => [...els.tree!.innerHTML.matchAll(/data-row="([^"]+)"/g)].map((match) => match[1])
+  vm.runInContext(`
+    const ago = (minutes) => Date.now() - minutes * 60_000
+    const leaf = (id, kind, status, minutes, children = []) => ({ id, kind, name: id, status, canView: true, children, createdAt: 1,
+      startedAt: status === 'working' ? ago(minutes) : null, finishedAt: status === 'done' ? ago(minutes) : null })
+    const board = (extra = []) => ({ generatedAt: 1, stats: {}, roots: [
+      { id: 'bot:a', kind: 'bot', name: 'A', status: 'working', canView: true, children: [
+        leaf('s:done', 'session', 'done', 1), leaf('s:90m', 'session', 'working', 90, extra), leaf('s:30m', 'session', 'working', 30),
+      ] },
+      { id: 'bot:b', kind: 'bot', name: 'B', status: 'working', canView: true, children: [leaf('s:5m', 'session', 'working', 5)] },
+    ] })
+    state.filter = 'recent'
+    applySnapshot(board())
+  `, context)
+  assert.deepEqual(rows(), ['bot:b', 's:5m', 'bot:a', 's:30m', 's:90m', 's:done'])
+  vm.runInContext("applySnapshot(board([leaf('w:new', 'worker', 'working', 2)]))", context)
+  assert.deepEqual(rows(), ['bot:a', 's:90m', 's:30m', 's:done', 'bot:b', 's:5m'])
+  vm.runInContext("applySnapshot(board([{ ...leaf('w:queued', 'worker', 'queued', 0), createdAt: ago(1) }]))", context)
+  assert.deepEqual(rows(), ['bot:a', 's:90m', 's:30m', 's:done', 'bot:b', 's:5m'], '排队的按创建时间算')
+})
+
+test('打开面板即选中「最近」；过了时间的任务自己消失，格子写明最近一次活动，再点一次是折叠的完整树', () => {
   const { context, els, listeners } = loadPanel({ asOpened: true })
   const press = (dataset: Record<string, string>) => listeners.click![0]!({ target: { closest: () => ({ dataset }) } })
   vm.runInContext(`
@@ -720,13 +744,67 @@ test('打开面板即选中最近活跃；过了时间的任务自己消失，�
   assert.ok(/data-status="recent"[^>]*aria-pressed="true"/.test(els.head!.innerHTML))
   assert.ok(/data-active-at="\d+">37 分钟前</.test(els.head!.innerHTML))
 
-  press({ stub: 'range', range: 'today' })
+  assert.ok(els.head!.innerHTML.includes('data-view="activity"') && /data-range="today" aria-pressed="true"/.test(els.head!.innerHTML), '默认是最近活跃 · 今天')
   vm.runInContext('clock += 3_600_000; applySnapshot(snapshot)', context)
   assert.deepEqual(rows(), [], '过了零点就不算今天')
   assert.ok(els.tree!.innerHTML.includes('今天没有活动') && els.tree!.innerHTML.includes('更长的时间范围'))
   press({ stub: 'status', status: 'recent' })
   assert.deepEqual(rows(), ['bot:a'])
   assert.ok(!/data-status="recent"[^>]* disabled/.test(els.head!.innerHTML), '没有活动时仍可点开')
+})
+
+test('记住上次选的格子、子标签和时间范围：下次打开沿用，搜索时的临时切换不记，无效内容用默认值', async () => {
+  const board = `applySnapshot({ generatedAt: 1, stats: {}, roots: [{ id: 'bot:a', kind: 'bot', name: 'A', status: 'working', canView: true, children: [
+    { id: 's:run', kind: 'session', name: 'S', status: 'working', canView: true, startedAt: Date.now(), children: [
+      { id: 'w:run', kind: 'worker', name: 'W', status: 'working', canView: true, startedAt: Date.now(), children: [] }] },
+  ] }] })`
+  const reopen = async (view?: unknown, late = false) => {
+    const panel = loadPanel({ asOpened: true })
+    if (view !== undefined) panel.saved['panel.view.v1'] = view
+    if (late) vm.runInContext(board, panel.context)
+    await vm.runInContext('loadView()', panel.context)
+    if (!late) vm.runInContext(board, panel.context)
+    return {
+      ...panel,
+      view: () => vm.runInContext('[state.filter, state.recentView, state.range].join()', panel.context),
+      rows: () => [...panel.els.tree!.innerHTML.matchAll(/data-row="([^"]+)"/g)].map((match) => match[1]),
+      press: (dataset: Record<string, string>) => panel.listeners.click![0]!({ target: { closest: () => ({ dataset }) } }),
+    }
+  }
+  const first = await reopen()
+  assert.equal(first.view(), 'recent,activity,today', '第一次打开')
+  first.press({ stub: 'range', range: 'week' })
+  first.press({ stub: 'recentView', view: 'opened' })
+  assert.deepEqual({ ...first.saved['panel.view.v1'] as object }, { filter: 'recent', recentView: 'opened', range: 'week' })
+  assert.equal((await reopen(first.saved['panel.view.v1'])).view(), 'recent,opened,week')
+
+  first.press({ stub: 'status', status: 'working' })
+  for (const late of [false, true]) {
+    const again = await reopen(first.saved['panel.view.v1'], late)
+    assert.equal(again.view(), 'working,opened,week')
+    assert.deepEqual(again.rows(), ['bot:a', 's:run', 'w:run'], '和点开这个格子时一样展开')
+    again.press({ stub: 'status', status: 'working' })
+    assert.deepEqual(again.rows(), ['bot:a'], '完整的树仍默认折叠')
+    const tree = await reopen(again.saved['panel.view.v1'], late)
+    assert.equal(tree.view(), ',opened,week', '停在完整的树也记住')
+    assert.deepEqual(tree.rows(), ['bot:a'])
+  }
+
+  first.press({ stub: 'searchAll' })
+  assert.equal((first.saved['panel.view.v1'] as any).filter, 'working', '「在全部任务里找」只是临时切换')
+  for (const odd of ['x', { filter: 'queued', recentView: 'toString', range: 3 }]) assert.equal((await reopen(odd)).view(), 'recent,activity,today')
+
+  const quick = await reopen()
+  quick.saved['panel.view.v1'] = { filter: 'done', recentView: 'activity', range: 'hour' }
+  const loading = vm.runInContext('loadView()', quick.context)
+  quick.press({ stub: 'range', range: 'week' })
+  await loading
+  assert.equal(quick.view(), 'recent,activity,week', '读取期间的点击优先')
+
+  const failing = loadPanel({ asOpened: true, storageFails: true })
+  vm.runInContext(`${board}; chooseRange('hour')`, failing.context)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.ok((failing.els.toast as any).textContent.includes('已切换，但没能保存'))
 })
 
 test('完成后没看过的会话有标记，查看或全部标为已读后消失，再跑一轮会重新标记', async () => {
@@ -981,8 +1059,8 @@ const openedBoard = `
   ] }
 `
 
-test('最近打开：从看板点开的任务平铺，最近打开的在前，重复打开只留一条，记录会保存', async () => {
-  const { context, els, saved, press, type, choose, shown } = loadSearchPanel()
+test('最近打开：从看板点开的任务按树展示，每一层最近打开的在前，重复打开只留一次，记录会保存', async () => {
+  const { context, els, saved, press, type, choose, shown, search } = loadSearchPanel()
   vm.runInContext(`${openedBoard}; applySnapshot(board)`, context)
   const open = async (dataset: Record<string, string>) => {
     press(dataset)
@@ -990,32 +1068,52 @@ test('最近打开：从看板点开的任务平铺，最近打开的在前，�
     vm.runInContext('Date.now = ((at) => () => at)(Date.now() + 60_000)', context)
   }
   press({ stub: 'status', status: 'recent' })
-  assert.ok(els.head!.innerHTML.includes('data-range="yesterday"'))
+  assert.ok(els.head!.innerHTML.includes('data-range="today"'))
   press({ stub: 'recentView', view: 'opened' })
+  assert.deepEqual([...els.head!.innerHTML.matchAll(/data-view="\w+"[^>]*>([^<]+)</g)].map((match) => match[1]), ['最近活跃', '最近打开'])
+  assert.ok(/data-status="recent".*?tile-label">最近</.test(els.head!.innerHTML), '格子不和标签重名')
   assert.deepEqual(shown(), [])
-  assert.ok(els.tree!.innerHTML.includes('还没有从看板打开过任务'))
-  assert.ok(!els.head!.innerHTML.includes('p-range'), '这个列表不分时间范围')
+  assert.ok(els.tree!.innerHTML.includes('最近 12 小时没有从看板打开过任务'))
+  assert.ok(!els.head!.innerHTML.includes('p-range'), '最近打开不分时间范围')
 
-  for (const id of ['s:direct', 'w:1', 's:run', 'bot:a']) await open({ action: 'view', id })
+  await open({ action: 'view', id: 'bot:a' })
+  assert.deepEqual(shown(), [], '点 Bot 头像不算打开任务')
+  await open({ action: 'view', id: 'w:1' })
+  assert.deepEqual(shown(), ['bot:a', 's:run', 'w:1'], '只打开过 Worker 时，所属会话留作层级')
+  assert.equal(els.tree!.innerHTML.split('t-open').length - 1, 1, '没打开过的会话不写打开时间')
+  for (const id of ['s:direct', 's:run']) await open({ action: 'view', id })
   await open({ action: 'open-item', id: 's:item' })
+  assert.deepEqual(shown().slice(0, 4), ['bot:a', 's:item', 's:run', 'w:1'], '会话里打开过的 Worker 不收起')
   await open({ action: 'view', id: 's:direct' })
-  assert.deepEqual(shown(), ['s:direct', 's:item', 's:run', 'w:1'], '点 Bot 头像不算打开任务')
+  assert.deepEqual(shown().slice(-4), ['bot:a', 's:item', 's:run', 'w:1'], '刚打开的任务连同所属项目排到最前')
+  assert.equal(shown().at(-5), 's:direct')
+  assert.ok(!shown().includes('s:never'))
   assert.deepEqual(Object.keys(saved['panel.opened.v1'] as object), ['s:direct', 's:item', 's:run', 'w:1'])
   const html = els.tree!.innerHTML
-  assert.ok(html.includes('title="发布助手 › s:run">') && html.includes('title="demo">'), '注明所属 Bot、会话或项目')
   assert.ok(html.includes('运行中</span>') && html.includes('data-action="open-item" data-id="s:item"'), '写明现在的状态和等待原因')
   assert.ok(/t-open" data-mode="open"[^>]*>1 分钟前打开</.test(html))
 
   press({ stub: 'search' })
   await type('发布助手')
-  assert.deepEqual(shown(), ['s:item', 's:run', 'w:1'])
+  assert.deepEqual(shown(), ['bot:a', 's:item', 's:run', 'w:1'])
+  assert.equal(search.count.textContent, '3 条')
   choose('pi')
-  assert.deepEqual(shown(), ['w:1'])
+  assert.deepEqual(shown(), ['bot:a', 's:run', 'w:1'])
+  assert.equal(search.count.textContent, '1 条')
   await type('没有这个')
-  assert.ok(els.tree!.innerHTML.includes('当前只在「最近活跃 · 最近打开」里找'))
+  assert.ok(els.tree!.innerHTML.includes('当前只在「最近打开」里找'))
   press({ stub: 'search' })
   press({ stub: 'recentView', view: 'activity' })
   assert.ok(shown().includes('bot:a') && !els.tree!.innerHTML.includes('t-open'))
+
+  press({ stub: 'recentView', view: 'opened' })
+  vm.runInContext(`state.opened = { 's:run': Date.now() - 12 * 3_600_000 + 60_000, 'w:1': Date.now() - 3_600_000, 's:item': Date.now() - 12 * 3_600_000 - 60_000 }; applySnapshot(board)`, context)
+  assert.deepEqual(shown(), ['bot:a', 's:run', 'w:1'], '只留最近 12 小时打开的')
+  vm.runInContext('Date.now = ((at) => () => at)(Date.now() + 120_000); renderAll()', context)
+  assert.deepEqual(shown(), ['bot:a', 's:run', 'w:1'])
+  assert.equal(els.tree!.innerHTML.split('t-open').length - 1, 1, '会话过了时间，只为里面的 Worker 留作层级')
+  vm.runInContext('Date.now = ((at) => () => at)(Date.now() + 12 * 3_600_000); applySnapshot(board)', context)
+  assert.deepEqual(shown(), [], '过了时间自己消失')
 })
 
 test('打开记录：与其他窗口合并、只留最近 50 条、忽略无效内容；打开后又完成的才标未读；失败不记，保存失败会说明', async () => {
@@ -1033,7 +1131,7 @@ test('打开记录：与其他窗口合并、只留最近 50 条、忽略无效�
   assert.ok(ids[0] === 'w:1' && ids.includes('old:48') && !ids.includes('old:49') && !ids.includes('bad'))
 
   await vm.runInContext("window.orca.plugin.request = async () => ({ ok: false, error: '打开失败' }); handleView('s:run')", context)
-  assert.ok(!els.tree!.innerHTML.includes('data-row="s:run"'))
+  assert.equal(vm.runInContext("'s:run' in state.opened", context), false)
 
   const failing = loadPanel({ storageFails: true })
   vm.runInContext(`${openedBoard}; applySnapshot(board)`, failing.context)
