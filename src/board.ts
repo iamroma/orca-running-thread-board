@@ -50,7 +50,7 @@ export type BoardNode = {
 export type Board = {
   nodes: Record<string, BoardNode>
   /** Pinned sessions that are not among `nodes`. Kept apart, so they change neither the tree nor its counts. */
-  pinned: Record<string, BoardNode>
+  pinned: Record<string, BoardNode & { from: string | null }>
   /** Pinned node ids that Orca does not know any more. */
   missing: string[]
 }
@@ -321,7 +321,7 @@ export function buildBoard(
   for (const { id, session } of observation.pinned ?? []) {
     const node = sessionNode(id, session ?? undefined)
     if (board.nodes[node.id]) continue
-    if (session) board.pinned[node.id] = node
+    if (session) board.pinned[node.id] = { ...node, from: session.botName ?? session.project?.name ?? session.workspace ?? null }
     else board.missing.push(node.id)
   }
   for (const id of memory.sessions.keys()) if (!keep.has(id)) memory.sessions.delete(id)
@@ -408,7 +408,7 @@ export function buildSnapshot(board: Board, now: number): BoardSnapshot {
   }
   for (const root of roots) walk(root)
 
-  const pinned = Object.values(board.pinned).map(toView)
+  const pinned = Object.values(board.pinned).map((node) => ({ ...toView(node), from: node.from }))
   return {
     generatedAt: now, stats, roots,
     ...(pinned.length > 0 ? { pinned } : {}),
