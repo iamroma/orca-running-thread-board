@@ -156,7 +156,6 @@ export function makeObservation(input: {
   sessionMeta?: Record<string, ObservedSession>
   bots?: ObservedBot[]
   warnings?: string[]
-  complete?: boolean
 } = {}): Observation {
   const sessions = input.sessions ?? []
   const sessionMeta: Record<string, ObservedSession> = { ...(input.sessionMeta ?? {}) }
@@ -167,6 +166,5 @@ export function makeObservation(input: {
     sessionMeta,
     workers: input.workers ?? [],
     warnings: input.warnings ?? [],
-    complete: input.complete !== false,
   }
 }

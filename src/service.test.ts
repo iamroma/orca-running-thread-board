@@ -1,6 +1,7 @@
 // Service/handler tests with fake storage, collector, opener and host.
 import { assert, test } from 'orca/testing'
 import { createBoardService } from './service.ts'
+import { buildObservation } from './collector.ts'
 import type { Observation } from './collector.ts'
 import {
   BOT_DEV, WORKTREES, agent, dispatch, finishedWorker, makeObservation, observedBot, observedSession,
@@ -586,4 +587,49 @@ test('with thousands of tasks, none of them are stored', async () => {
   const service = serviceOn(storage, makeObservation({ sessions }), now)
   assert.equal((await service.get()).snapshot.roots[0].children.length, 2_000)
   assert.deepEqual(storage.data, {})
+})
+
+test('pinned sessions outlive the 7 days without entering the tree or its counts, can be opened, and are reported once unknown', async () => {
+  let now = Date.UTC(2026, 11, 30)
+  const old = now - 30 * 86_400_000
+  const asked: string[][] = []
+  const chat = (id: string, lastActivityAt: number) => ({ botName: BOT_DEV.name!, chat: { id, title: id, home: false, closed: false, lastAsked: 'x', lastActivityAt } }) as any
+  const opener = fakeOpener()
+  let chatsComplete = true
+  const service = createBoardService({
+    orca: fakeOrca(fakeStorage(), fakeHost()),
+    opener,
+    now: () => now,
+    ttlMs: 0,
+    log: () => {},
+    collector: {
+      async collect(pinned = []) {
+        asked.push(pinned)
+        return buildObservation({
+          now, bots: [BOT_DEV], chats: [chat('new', now), chat('old', old)], agents: [], worktrees: WORKTREES, workers: [], pinned, chatsComplete,
+        })
+      },
+    },
+  })
+  const plain = (await service.get()).snapshot
+  assert.ok(!('pinned' in plain) && !('missing' in plain))
+
+  const { snapshot } = await service.get({ pinned: ['session:old', 'session:new', 'session:gone', 'bot:bot-dev', 7] })
+  assert.deepEqual(asked.at(-1), ['old', 'new', 'gone'])
+  assert.deepEqual(snapshot.roots, plain.roots)
+  assert.deepEqual(snapshot.stats, plain.stats)
+  assert.deepEqual(snapshot.pinned!.map((node) => [node.id, node.name, node.status, node.finishedAt]), [['session:old', 'old', 'done', old]])
+  assert.deepEqual(snapshot.missing, ['session:gone'])
+  assert.equal((await service.view({ id: 'session:old' })).ok, true)
+  assert.equal(opener.calls.at(-1)!.params.chatId, 'old')
+
+  chatsComplete = false
+  assert.ok(!('missing' in (await service.get({ pinned: ['session:gone'] })).snapshot), 'an unread chat list proves nothing')
+  now += 30_000
+  await service.get({ pinned: ['session:new'] })
+  assert.deepEqual(asked.at(-1), ['old', 'new', 'gone'], 'two windows with different pins')
+  now += 50_000
+  await service.get({ pinned: ['session:new'] })
+  assert.deepEqual(asked.at(-1), ['new'])
+  await service.get({ pinned: 'x' })
 })

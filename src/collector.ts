@@ -122,9 +122,10 @@ export type Observation = {
   sessionMeta: Record<string, ObservedSession>
   /** Live Workers plus finished ones with known lineage. */
   workers: ObservedWorker[]
+  /** The sessions asked for by id, however old. `session` is null when Orca has none with that id; one that
+   *  may only be missing because a list could not be read is left out. */
+  pinned?: Array<{ id: string; session: ObservedSession | null }>
   warnings: string[]
-  /** False when part of the history could not be read this time. */
-  complete: boolean
 }
 
 export type ObservationInput = {
@@ -144,8 +145,10 @@ export type ObservationInput = {
   /** All open bot items (needs_you + waiting + in_progress); waiting/in_progress mark done sessions 等待中. */
   botItems?: NeedsYouItem[]
   extraWarnings?: string[]
-  /** Defaults to true; the live collector clears it when a history read is partial. */
-  complete?: boolean
+  /** Ids of sessions to describe even when they are too old to be listed. */
+  pinned?: string[]
+  /** Defaults to true; the live collector clears it while the chats of some Bot are unread. */
+  chatsComplete?: boolean
 }
 
 // All Bot nodes share one indigo/violet type colour; Session and Worker type
@@ -734,7 +737,15 @@ export function buildObservation(input: ObservationInput): Observation {
     if (creatorSessionId) sessionMeta[creatorSessionId] ??= describeSession(creatorSessionId, agents.get(creatorSessionId))
   }
 
-  return { bots, sessions, sessionMeta, workers, warnings, complete: input.complete !== false }
+  const pinned = (input.pinned ?? []).map((id) => ({
+    id,
+    session: agents.has(id) || chatLookup.has(id) ? describeSession(id, agents.get(id)) : null,
+  })).filter(({ session }) => session || input.chatsComplete !== false)
+
+  return {
+    bots, sessions, sessionMeta, workers, warnings,
+    ...(pinned.length > 0 ? { pinned } : {}),
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -743,7 +754,7 @@ export function buildObservation(input: ObservationInput): Observation {
 type Slot<T> = { value?: T; at: number; error?: string | null }
 
 export type Collector = {
-  collect(): Promise<Observation>
+  collect(pinned?: string[]): Promise<Observation>
 }
 
 export type LiveCollectorOptions = {
@@ -947,15 +958,9 @@ export function createLiveCollector(options: LiveCollectorOptions): Collector {
   }
 
   // An item list that never loaded or last failed may be hiding an open item.
-  function botItemsFailed(bots: RawBot[]): boolean {
-    return bots.some((bot) => {
-      const name = str(bot?.name)
-      return name !== null && (!itemSlots.has(name) || Boolean(itemSlots.get(name)?.error))
-    })
-  }
 
   return {
-    async collect(): Promise<Observation> {
+    async collect(pinned: string[] = []): Promise<Observation> {
       const at = now()
       const cutoff = at - RETENTION_MS
       const warnings: string[] = []
@@ -983,7 +988,9 @@ export function createLiveCollector(options: LiveCollectorOptions): Collector {
       slots.bots = botsResult.slot
       slots.worktrees = worktreesResult.slot
       slots.agents = agentsResult.slot
-      const bots = botsResult.value ?? []
+      // Orca also lists the Bots of paired machines. Their chats and items cannot be read here, and their
+      // sessions are not on this board, so asking would only fail every time.
+      const bots = (botsResult.value ?? []).filter((bot) => !bot?.server)
       const worktrees = worktreesResult.value ?? []
       const agents = agentsResult.value ?? []
 
@@ -1161,6 +1168,7 @@ export function createLiveCollector(options: LiveCollectorOptions): Collector {
         for (const chat of slot.value ?? []) chats.push({ botName, chat })
       }
 
+      const chatsComplete = bots.every((bot) => chatSlots.has(str(bot?.name) ?? ''))
       const input: ObservationInput = {
         now: at,
         bots,
@@ -1173,15 +1181,14 @@ export function createLiveCollector(options: LiveCollectorOptions): Collector {
         waitByDispatch,
         botItems: [...needsYou, ...waitingItems, ...inProgressItems],
         extraWarnings: warnings,
-        complete: history.complete
-          && !botItemsFailed(bots)
-          && bots.every((bot) => chatSlots.has(str(bot?.name) ?? '')),
+        pinned,
+        chatsComplete,
       }
       let observation = buildObservation(input)
 
       // Agent, model and creation time come from the session records DB. Which sessions matter is
       // only known once the observation exists, so it is described again with them filled in.
-      const modelSessionIds = new Set(Object.keys(observation.sessionMeta))
+      const modelSessionIds = new Set([...Object.keys(observation.sessionMeta), ...pinned])
       for (const worker of recentWorkers) {
         const assignee = str(dispatchOf(worker)?.assignee_orca_session_id) ?? extractAssigneeSessionId(worker)
         if (assignee && !worker?.projection?.provider?.id) modelSessionIds.add(assignee)

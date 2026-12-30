@@ -1377,3 +1377,35 @@ test('a live session starts when Orca says its current state began, if both list
   assert.equal(startOf('working', 'done'), null)
   assert.equal(startOf('done', 'done'), null)
 })
+
+test('Bots on another machine are not read, so they do not warn; a local failure still does', async () => {
+  let localFails = false
+  const asked = new Set<string>()
+  const collectorWith = () => createLiveCollector({
+    cli: {
+      async run(command: string, input: any) {
+        if (input?.name) asked.add(input.name)
+        if (command === 'botList') return { bots: [{ ...BOT_DEV, server: null }, { ...BOT_QA, server: { name: 'studio' } }] }
+        if (command === 'worktreePs') return { worktrees: WORKTREES }
+        if (command === 'agentList') return { agents: [] }
+        if (command === 'workerList') return { workers: [], nextCursor: null }
+        if (command === 'botChats') {
+          if (localFails || input.name === BOT_QA.name) throw new Error('No bot named x')
+          return { chats: [] }
+        }
+        return {}
+      },
+    } as any,
+    sessionModelReader: { async get() { return {} } },
+    now: () => 1_000_000,
+    log: () => {},
+  })
+  const read = await collectorWith().collect(['gone'])
+  assert.deepEqual([...asked], [BOT_DEV.name])
+  assert.deepEqual(read.warnings, [])
+  assert.deepEqual(read.pinned, [{ id: 'gone', session: null }])
+  localFails = true
+  const failed = await collectorWith().collect(['gone'])
+  assert.ok(failed.warnings.some((warning) => warning.includes('会话列表读取失败')))
+  assert.equal(failed.pinned, undefined, 'an unread chat list proves nothing')
+})

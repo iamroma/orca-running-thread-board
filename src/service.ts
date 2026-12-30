@@ -54,7 +54,7 @@ export type BoardServiceOptions = {
 }
 
 export type BoardService = {
-  get(): Promise<BoardGetResponse>
+  get(input?: unknown): Promise<BoardGetResponse>
   view(input: unknown): Promise<BoardViewResponse>
   openItem(input: unknown): Promise<BoardOpenItemResponse>
   dispose(): void
@@ -84,6 +84,19 @@ function validId(input: unknown): string | null {
   return trimmed
 }
 
+/** Session ids of the pinned nodes a panel asks for; the panel keeps far fewer than are accepted here. */
+function pinnedSessions(input: unknown): string[] {
+  const pinned = input && typeof input === 'object' ? (input as { pinned?: unknown }).pinned : null
+  if (!Array.isArray(pinned)) return []
+  return pinned
+    .filter((id): id is string => typeof id === 'string' && id.startsWith('session:') && id.length <= 200)
+    .slice(0, 20)
+    .map((id) => id.slice('session:'.length))
+}
+
+/** Longer than any panel takes to ask again, so panels with different pins do not undo each other's. */
+const PINNED_FOR_MS = 60_000
+
 export function createBoardService(options: BoardServiceOptions): BoardService {
   const now = options.now ?? (() => Date.now())
   const ttlMs = options.ttlMs ?? 800
@@ -109,7 +122,9 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
   const opener: BoardOpener = options.opener ?? cli
 
   const memory = createBoardMemory()
-  let board: Board = { nodes: {}, complete: false }
+  let board: Board = { nodes: {}, pinned: {}, missing: [] }
+  /** Pinned session id -> when a panel last asked for it. */
+  const pinnedAt = new Map<string, number>()
   let lastGoodSnapshot: BoardSnapshot | null = null
   let lastWarnings: string[] = []
   let lastCollectAt = -Infinity
@@ -119,7 +134,8 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
 
   async function runRefresh(): Promise<BoardGetResponse> {
     try {
-      const observation = await collector.collect()
+      for (const [id, at] of pinnedAt) if (now() - at > PINNED_FOR_MS) pinnedAt.delete(id)
+      const observation = await collector.collect([...pinnedAt.keys()])
       const at = now()
       board = buildBoard(observation, at, memory)
       lastError = null
@@ -144,10 +160,11 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     }
   }
 
-  async function get(): Promise<BoardGetResponse> {
+  async function get(input?: unknown): Promise<BoardGetResponse> {
     if (disposed) throw new Error('service disposed')
-    if (inFlight) return inFlight
     const at = now()
+    for (const id of pinnedSessions(input)) pinnedAt.set(id, at)
+    if (inFlight) return inFlight
     if (!lastError && lastGoodSnapshot && at - lastCollectAt < ttlMs) {
       return {
         ok: true,
@@ -213,7 +230,7 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     const id = validId(input)
     if (!id) return { ok: false, error: '无效的节点 ID' }
     await ensureBoard()
-    const node = board.nodes[id]
+    const node = board.nodes[id] ?? board.pinned[id]
     if (!node) return { ok: false, error: '找不到该节点，可能已超过 7 天保留期' }
     if (node.kind === 'pseudo') return { ok: false, error: '直接工作区节点不支持查看' }
 
@@ -303,7 +320,7 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     const id = validId(input)
     if (!id) return { ok: false, error: '无效的节点 ID' }
     await ensureBoard()
-    const node = board.nodes[id]
+    const node = board.nodes[id] ?? board.pinned[id]
     if (!node) return { ok: false, error: '找不到该节点，可能已超过 7 天保留期' }
     const target = node.waitItem
     if (!target) return { ok: false, error: '该节点没有可跳转的 Item' }
