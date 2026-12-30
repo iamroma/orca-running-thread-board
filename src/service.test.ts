@@ -619,6 +619,7 @@ test('pinned sessions outlive the 7 days without entering the tree or its counts
   assert.deepEqual(snapshot.roots, plain.roots)
   assert.deepEqual(snapshot.stats, plain.stats)
   assert.deepEqual(snapshot.pinned!.map((node) => [node.id, node.name, node.status, node.finishedAt]), [['session:old', 'old', 'done', old]])
+  assert.equal(snapshot.pinned![0].from, BOT_DEV.name)
   assert.deepEqual(snapshot.missing, ['session:gone'])
   assert.equal((await service.view({ id: 'session:old' })).ok, true)
   assert.equal(opener.calls.at(-1)!.params.chatId, 'old')

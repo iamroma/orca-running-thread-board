@@ -15,6 +15,8 @@
   --rtb-type-bot: #7c3aed;
   --rtb-type-session: #0d9488;
   --rtb-type-worker: #be3f8a;
+  /* Opaque, as the pieces of a connector overlap. */
+  --rtb-line: color-mix(in srgb, var(--rtb-fg) 19%, var(--rtb-card));
   --rtb-run: #3b82f6;
   --rtb-wait: #f59e0b;
   --rtb-wait-text: #eab467;
@@ -135,15 +137,6 @@ html:not([data-theme]) body { visibility: hidden; }
   color: var(--rtb-accent-fg);
   border-color: color-mix(in srgb, var(--rtb-fg) 24%, var(--rtb-border));
 }
-.p-iconbtn.is-active {
-  border-color: color-mix(in srgb, #3b82f6 62%, transparent);
-  background: color-mix(in srgb, #3b82f6 24%, transparent);
-  color: color-mix(in srgb, #3b82f6 82%, var(--rtb-fg));
-}
-.p-iconbtn.is-active:hover {
-  background: color-mix(in srgb, #3b82f6 34%, transparent);
-  color: color-mix(in srgb, #3b82f6 88%, var(--rtb-fg));
-}
 .p-iconbtn:focus-visible { outline: 1px solid color-mix(in srgb, #3b82f6 70%, transparent); outline-offset: 1px; }
 .p-lang { font: inherit; font-size: 11px; font-weight: 650; line-height: 1; }
 .p-iconbtn svg { width: 16px; height: 16px; display: block; }
@@ -216,16 +209,30 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
   background: color-mix(in srgb, var(--rtb-fg) 3%, transparent);
 }
 .p-list { flex: 1 1 auto; min-height: 0; margin: 8px; overflow: hidden; }
-.p-list-bar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 7px; padding: 8px 8px 3px; }
+.p-list-bar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 7px; padding: 6px 8px 3px; }
+.p-list-bar .block-title { padding: 0; }
 .p-list-bar:empty { display: none; }
 /* One line each, as they take their room from the list. */
-.p-pins { gap: 2px; margin-top: 1px; padding: 6px; }
-.pins-title { padding: 0 3px 2px; font-size: 10.5px; font-weight: 600; color: var(--rtb-muted-strong); font-variant-numeric: tabular-nums; }
-.p-pin { display: flex; align-items: center; gap: 2px; height: 26px; padding: 0 6px 0 3px; border-radius: 7px; }
-.p-pin:hover { background: color-mix(in srgb, var(--rtb-fg) 9%, transparent); }
-.p-pin.is-wait { background: color-mix(in srgb, var(--rtb-wait) 13%, transparent); box-shadow: inset 2px 0 0 var(--rtb-wait); }
-.p-pin.is-wait:hover { background: color-mix(in srgb, var(--rtb-wait) 19%, transparent); }
-.p-pin.is-wait .time { color: var(--rtb-muted-strong); }
+.p-pins { gap: 4px; margin-top: 1px; padding: 6px; }
+/* The list keeps most of the height, however many there are. */
+.pins-rows { display: flex; flex-direction: column; gap: 2px; max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; }
+.block-title { padding: 0 2px; font-size: 10.5px; font-weight: 600; color: var(--rtb-muted-strong); font-variant-numeric: tabular-nums; }
+.block-title b { margin-left: 2px; font-weight: 500; color: var(--rtb-muted); }
+.p-pin { flex: 0 0 28px; display: flex; align-items: center; gap: 5px; padding: 0 6px 0 2px; border-radius: 7px; transition: background .12s ease; }
+.p-pin:hover { background: color-mix(in srgb, var(--rtb-fg) 7%, transparent); }
+/* All of them look alike, as they are chosen by the user; only the dot takes the colour of the status, so
+   that a change is noticed. What is still going on has a halo. */
+.pin-dot { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--rtb-muted) 55%, transparent); }
+.pin-dot.run, .badge.run { background: var(--rtb-run); }
+.pin-dot.wait, .badge.wait { background: var(--rtb-wait); }
+.pin-dot.run { box-shadow: 0 0 0 3px color-mix(in srgb, var(--rtb-run) 16%, transparent); }
+.pin-dot.wait { box-shadow: 0 0 0 3px color-mix(in srgb, var(--rtb-wait) 20%, transparent); }
+.pin-dot.hold { background: transparent; box-shadow: inset 0 0 0 1.5px var(--rtb-muted); }
+.pin-dot.new { background: var(--rtb-fg); }
+.p-pin .pin-btn.is-on { color: var(--rtb-muted-strong); }
+.p-pin .pin-btn svg { display: none; }
+.p-pin:hover .pin-btn svg, .p-pin .pin-btn:focus-visible svg { display: block; }
+.p-pin:hover .pin-dot, .p-pin .pin-btn:focus-visible .pin-dot { display: none; }
 .pin-open {
   flex: 1 1 auto;
   min-width: 0;
@@ -233,7 +240,7 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
   padding: 0;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 7px;
   border: 0;
   background: none;
   color: var(--rtb-fg);
@@ -243,7 +250,13 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
 }
 .pin-open:disabled { cursor: default; }
 .pin-open:focus-visible { outline: 1px solid var(--rtb-run); border-radius: 4px; }
-.pin-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 550; }
+/* Without room for a readable piece of where it belongs, that wraps out of sight; then the name is cut.
+   Status and time stay whole. */
+.pin-text { flex: 1 1 0; min-width: 0; height: 18px; line-height: 18px; display: flex; flex-wrap: wrap; column-gap: 7px; overflow: hidden; }
+.pin-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 550; }
+.pin-from { flex: 1 1 32px; min-width: 32px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--rtb-muted); }
+.pin-status { flex: 0 0 auto; font-size: 10.5px; color: var(--rtb-muted-strong); white-space: nowrap; }
+.pin-open .time { flex: 0 0 auto; min-width: 50px; text-align: right; }
 .p-pin.is-gone .pin-name { color: var(--rtb-muted); font-weight: 400; }
 .pin-btn { flex: 0 0 20px; width: 20px; height: 18px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 5px; background: none; color: var(--rtb-muted); cursor: pointer; }
 .pin-btn svg { width: 13px; height: 13px; display: block; }
@@ -252,9 +265,9 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
 .pin-btn:hover { background: color-mix(in srgb, var(--rtb-fg) 12%, transparent); color: var(--rtb-fg); }
 .pin-btn:focus-visible { outline: 1px solid var(--rtb-run); }
 /* In a row it keeps its place while hidden, so nothing moves under the pointer. */
-.meta-pin { display: flex; align-items: center; gap: 4px; margin-right: -3px; }
-.meta-pin .pin-btn:not(.is-on) { opacity: 0; }
-.row:hover .meta-pin .pin-btn, .row:focus-visible .meta-pin .pin-btn { opacity: 1; }
+.line .pin-btn { margin: 0 -3px 0 4px; }
+.line .pin-btn:not(.is-on) { opacity: 0; }
+.row:hover .line .pin-btn, .row:focus-visible .line .pin-btn { opacity: 1; }
 
 .p-views { display: flex; gap: 14px; }
 .p-views button {
@@ -271,23 +284,30 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
 .p-views button:hover { color: var(--rtb-fg); }
 .p-views button.is-active { border-bottom-color: var(--rtb-run); color: var(--rtb-fg); font-weight: 650; }
 .p-views button:focus-visible { outline: 1px solid var(--rtb-run); outline-offset: 2px; }
-.p-range { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--rtb-fg) 6%, transparent); }
-.p-range button {
-  height: 22px;
-  padding: 0;
+.list-title { display: flex; align-items: center; gap: 2px; min-height: 22px; margin-right: -3px; }
+.list-tool { flex: 0 0 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: var(--rtb-muted-strong); cursor: pointer; }
+.list-tool svg { width: 14px; height: 14px; display: block; }
+.list-tool:hover { background: color-mix(in srgb, var(--rtb-fg) 9%, transparent); color: var(--rtb-fg); }
+.list-tool.is-active { background: color-mix(in srgb, var(--rtb-run) 18%, transparent); color: color-mix(in srgb, var(--rtb-run) 70%, var(--rtb-fg)); }
+.list-tool:focus-visible { outline: 1px solid var(--rtb-run); }
+.p-range { position: relative; margin-right: 3px; color: var(--rtb-muted-strong); }
+.p-range svg { position: absolute; right: 6px; top: 6px; width: 9px; height: 9px; pointer-events: none; }
+.p-range select {
+  height: 21px;
+  padding: 0 19px 0 8px;
+  appearance: none;
   border: 0;
   border-radius: 6px;
-  background: transparent;
-  color: var(--rtb-muted-strong);
+  background: color-mix(in srgb, var(--rtb-fg) 6%, transparent);
+  color: inherit;
   font: inherit;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 550;
-  white-space: nowrap;
   cursor: pointer;
 }
-.p-range button:hover { background: color-mix(in srgb, var(--rtb-fg) 7%, transparent); color: var(--rtb-fg); }
-.p-range button.is-active { background: color-mix(in srgb, var(--rtb-run) 18%, var(--rtb-bg)); color: color-mix(in srgb, var(--rtb-run) 60%, var(--rtb-fg)); font-weight: 650; }
-.p-range button:focus-visible { outline: 1px solid var(--rtb-run); }
+.p-range select:hover { background: color-mix(in srgb, var(--rtb-fg) 10%, transparent); color: var(--rtb-fg); }
+.p-range select:focus-visible { outline: 1px solid var(--rtb-run); }
+.p-range option { background: var(--rtb-bg); color: var(--rtb-fg); }
 
 .pill-btn {
   display: inline-flex;
@@ -361,6 +381,20 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
   cursor: pointer;
 }
 .p-search select.is-active { border-color: var(--rtb-run); background-color: color-mix(in srgb, var(--rtb-run) 18%, transparent); font-weight: 550; }
+#search-toggle { flex: 0 0 28px; height: 28px; padding: 0; display: grid; place-items: center; border: 1px solid color-mix(in srgb, var(--rtb-fg) 14%, var(--rtb-border)); border-radius: 8px; background: none; color: var(--rtb-muted-strong); cursor: pointer; }
+#search-toggle svg { width: 14px; height: 14px; display: block; }
+#search-toggle:hover { background: color-mix(in srgb, var(--rtb-fg) 8%, transparent); }
+#search-toggle.is-active { border-color: var(--rtb-run); background: color-mix(in srgb, var(--rtb-run) 18%, transparent); color: color-mix(in srgb, var(--rtb-run) 70%, var(--rtb-fg)); }
+#search-toggle:disabled { cursor: default; opacity: .45; background: none; }
+#search-toggle:focus-visible { outline: 1px solid var(--rtb-run); outline-offset: 1px; }
+/* In a narrow sidebar the keyword comes first. */
+@media (max-width: 290px) {
+  .search-box > svg, #search-count { display: none; }
+  .search-agent { max-width: 36%; }
+}
+/* Paused: still readable and editable, but plainly not in effect. */
+.p-search.is-paused .search-box input, .p-search.is-paused select { opacity: .5; text-decoration: line-through; }
+.p-search.is-paused select.is-active { border-color: color-mix(in srgb, var(--rtb-fg) 14%, var(--rtb-border)); background-color: transparent; }
 .p-search option { background: var(--rtb-bg); color: var(--rtb-fg); }
 
 .p-warn {
@@ -395,22 +429,19 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
 .row {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  padding: 5px 6px;
+  gap: 8px;
+  padding: 6px 7px 6px 4px;
   border-radius: 8px;
   position: relative;
   min-width: 0;
   transition: background .12s ease;
 }
-/* One line, unless a path tells two groups of the same name apart. */
-.node.kind-bot > .row, .node.kind-pseudo > .row { align-items: center; }
 .node > .row:hover { background: color-mix(in srgb, var(--rtb-fg) 8%, transparent); }
 /* The only tasks with a fill, so they are found at a glance. */
-.node > .row.is-wait {
-  background: color-mix(in srgb, var(--rtb-wait) 13%, transparent);
-  box-shadow: inset 2px 0 0 var(--rtb-wait);
-}
-.node > .row.is-wait:hover { background: color-mix(in srgb, var(--rtb-wait) 19%, transparent); }
+/* The clear border keeps two of them in a row apart. */
+.node > .row.is-wait { padding-block: 5px; border: solid transparent; border-width: 1px 0; background-clip: padding-box; }
+.node > .row.is-wait { background-color: color-mix(in srgb, var(--rtb-wait) 11%, transparent); --row-bg: color-mix(in srgb, var(--rtb-wait) 11%, var(--rtb-card)); }
+.node > .row.is-wait:hover { background-color: color-mix(in srgb, var(--rtb-wait) 17%, transparent); }
 .row.flash { animation: rowflash .95s ease-out; }
 .row { cursor: pointer; }
 .row.is-static { cursor: default; }
@@ -421,11 +452,10 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
 }
 
 .chev {
-  flex: 0 0 16px;
-  width: 16px;
+  flex: 0 0 14px;
+  width: 14px;
   height: 20px;
   padding: 0;
-  margin-top: 1px;
   display: grid;
   place-items: center;
   border: 0;
@@ -433,33 +463,54 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
   color: var(--rtb-muted);
   cursor: pointer;
   border-radius: 4px;
-  transition: transform .15s ease, background .12s ease;
+  transition: background .12s ease;
 }
 .chev svg { width: 11px; height: 11px; display: block; }
 .chev:hover { background: color-mix(in srgb, var(--rtb-fg) 9%, transparent); color: var(--rtb-fg); }
 .chev:focus-visible { outline: 1px solid color-mix(in srgb, #3b82f6 70%, transparent); }
-.chev-space { flex: 0 0 16px; width: 16px; }
-.node.is-collapsed > .row .chev { transform: rotate(-90deg); }
-/* A larger target than the glyph: beside a task it is the only way to unfold with the mouse. */
-.chev { position: relative; }
-.chev::after { content: ''; position: absolute; inset: -6px; }
-/* Turned when folded, that target would reach over the icon's edge. */
-.ico { position: relative; z-index: 1; }
-
+.node.is-collapsed > .row :is(.chev, .fold) svg { transform: rotate(-90deg); }
+.chev svg, .fold svg { transition: transform .15s ease; }
+.fold {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  margin: 1px -3px 0 6px;
+  padding: 0 5px 0 7px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--rtb-muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+/* A larger target than it looks: beside a task it is the only way to unfold with the mouse. */
+.fold::after { content: ''; position: absolute; inset: -5px -4px; }
+.fold svg { width: 10px; height: 10px; display: block; }
+.node.is-collapsed > .row .fold { background: color-mix(in srgb, var(--rtb-fg) 7%, transparent); color: var(--rtb-muted-strong); }
+.fold:hover, .node.is-collapsed > .row .fold:hover { background: color-mix(in srgb, var(--rtb-fg) 12%, transparent); color: var(--rtb-fg); }
+.fold:focus-visible { outline: 1px solid var(--rtb-run); }
 .ico {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
-  margin-top: 1px;
+  position: relative;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
   display: grid;
   place-items: center;
-  border-radius: 7px;
-  font-size: 10.5px;
+  border-radius: 6px;
+  font-size: 10px;
   line-height: 1;
   background: color-mix(in srgb, var(--rtb-fg) 7%, transparent);
   color: var(--rtb-muted-strong);
 }
-.ico svg { width: 14px; height: 14px; display: block; }
+.ico svg { width: 12px; height: 12px; display: block; }
+/* The status sits on the icon, cut out of it in the colour behind. */
+.badge { position: absolute; right: -4px; bottom: -4px; box-sizing: border-box; width: 11px; height: 11px; border: 2px solid var(--row-bg, color-mix(in srgb, var(--rtb-fg) 3%, var(--rtb-card))); border-radius: 50%; }
+.badge.hold { background: var(--row-bg, var(--rtb-card)); box-shadow: inset 0 0 0 1.5px var(--rtb-muted); }
 .ico-btn { padding: 0; border: 0; font-family: inherit; cursor: pointer; }
 .ico-btn:hover { outline: 2px solid color-mix(in srgb, var(--rtb-run) 45%, transparent); outline-offset: 1px; }
 .ico.avatar { --type: var(--rtb-type-bot); border-radius: 50%; font-weight: 650; }
@@ -476,17 +527,14 @@ html[data-theme="dark"] .ico.avatar, html[data-theme="dark"] .ico.ico-session, h
 /* Finished: still its type, but quieter. */
 .ico.is-muted { opacity: .55; }
 
-.label {
+.label { flex: 1 1 auto; min-width: 0; }
+.line { display: flex; align-items: flex-start; }
+.name {
   flex: 1 1 auto;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding-top: 1px;
-}
-.name {
   font-size: 12.5px;
-  line-height: 1.36;
+  line-height: 18px;
+  padding-top: 1px;
   color: var(--rtb-fg);
   overflow: hidden;
   display: -webkit-box;
@@ -499,30 +547,26 @@ html[data-theme="dark"] .ico.avatar, html[data-theme="dark"] .ico.ico-session, h
 .node.is-done-node > .row .name {
   color: color-mix(in srgb, var(--rtb-fg) 62%, var(--rtb-muted));
 }
-.kind-tag { font-weight: 550; }
-.sub {
-  font-size: 10.5px;
-  line-height: 1.42;
-  color: var(--rtb-muted);
+.sub { display: flex; align-items: baseline; gap: 8px; font-size: 10.5px; line-height: 17px; color: var(--rtb-muted); }
+.about { flex: 1 1 0; }
+.about, .unit-origin, .workspace-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unit-origin, .workspace-path { font-size: 10.5px; line-height: 16px; color: var(--rtb-muted); }
+.state { flex: 0 0 auto; display: inline-flex; gap: 7px; white-space: nowrap; }
+.status { color: var(--rtb-muted-strong); }
+.row.is-wait .status { color: var(--rtb-wait-text); font-weight: 600; }
+.row.is-wait .sub, .row.is-wait .time { color: var(--rtb-muted-strong); }
+/* Why it waits: the one text in a waiting row to read. */
+.reason {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--rtb-muted-strong);
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
-.node.kind-bot > .row .sub, .node.kind-pseudo > .row .sub,
-.row.is-run .sub, .row.is-run .time, .row.is-wait .sub, .row.is-wait .time { color: var(--rtb-muted-strong); }
-.agent-model {
-  font-weight: 650;
-  color: color-mix(in srgb, var(--rtb-fg) 82%, var(--rtb-muted));
-}
-.node.is-done-node > .row .agent-model {
-  color: color-mix(in srgb, var(--rtb-fg) 74%, var(--rtb-muted));
-}
-.wait-note {
-  color: var(--rtb-wait-text);
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.wait-note.wait-hold {
-  color: inherit;
-}
+.row.is-wait .reason { color: var(--rtb-wait-text); }
 .wait-item-link {
   display: inline;
   padding: 0;
@@ -546,85 +590,40 @@ html[data-theme="dark"] .ico.avatar, html[data-theme="dark"] .ico.ico-session, h
   outline-offset: 1px;
 }
 
-.meta {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
-  padding-top: 1px;
-}
-.meta-top { display: flex; align-items: center; gap: 5px; }
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10px;
-  line-height: 1.35;
-  font-weight: 500;
-  padding: 1px 0;
-  border-radius: 999px;
-  white-space: nowrap;
-  color: var(--rtb-muted);
-}
-/* Finished and queued share the quiet dot, external waiting a hollow one; the label tells them apart. */
-.pill i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  display: inline-block;
-  background: color-mix(in srgb, var(--rtb-muted) 60%, transparent);
-}
-.pill.run { color: color-mix(in srgb, var(--rtb-run) 60%, var(--rtb-fg)); }
-.pill.run i { background: var(--rtb-run); animation: pulse 1.8s ease-in-out infinite; }
-.pill.hold i { width: 6px; height: 6px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--rtb-muted); }
-.pill.wait {
-  padding: 1px 6px;
-  font-weight: 650;
-  background: color-mix(in srgb, var(--rtb-wait) 18%, transparent);
-  color: var(--rtb-wait-text);
-}
-.pill.wait i { background: var(--rtb-wait); }
-@keyframes pulse {
-  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 color-mix(in srgb, #3b82f6 35%, transparent); }
-  50% { opacity: .65; box-shadow: 0 0 0 3px transparent; }
-}
-.time {
-  font-size: 10px;
-  color: var(--rtb-muted);
-  font-variant-numeric: tabular-nums;
-  font-family: var(--rtb-mono);
-  letter-spacing: -.02em;
-  white-space: nowrap;
-}
-.time.t-wait, .time.t-done, .time.t-open { font-family: inherit; letter-spacing: 0; }
+.time { font-size: 10.5px; color: var(--rtb-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.children {
-  margin-left: 12px;
-  padding-left: 11px;
-  border-left: 1.5px solid var(--rtb-border);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-top: 2px;
-  padding-bottom: 2px;
+/* Lines run from a parent's icon to each icon inside it, and end at the last one. The icons are 20px, 4px from
+   the edge of their row and 6px from its top. */
+.children { position: relative; padding-left: 24px; }
+.children > .node { position: relative; }
+.children > .node::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: 0;
+  width: 12px;
+  height: 16px;
+  border: solid var(--rtb-line);
+  border-width: 0 0 1.5px 1.5px;
+  border-bottom-left-radius: 8px;
 }
+.children > .node:not(:last-child)::after, .node.is-open:not(.kind-section) > .row::after {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: 0;
+  bottom: 0;
+  border-left: 1.5px solid var(--rtb-line);
+}
+.node.is-open:not(.kind-section) > .row::after { left: 14px; top: 30px; }
+.tree > .node + .node { margin-top: 4px; }
 .node.is-collapsed > .children { display: none; }
 /* List views: time headings instead of a hierarchy, so its tasks are not indented. */
 .node.kind-section > .row { align-items: center; padding-top: 4px; padding-bottom: 4px; background: none; }
 .node.kind-section > .row:hover { background: color-mix(in srgb, var(--rtb-fg) 5%, transparent); }
 .node.kind-section > .row .name { font-size: 11.5px; font-weight: 650; color: var(--rtb-muted-strong); }
-.node.kind-section > .children { margin-left: 0; padding-left: 0; border-left: 0; }
-.unit-origin { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.unit-wait {
-  margin-top: 1px;
-  font-size: 11.5px;
-  color: color-mix(in srgb, var(--rtb-fg) 86%, var(--rtb-muted));
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
+.node.kind-section > .children { padding-left: 0; }
+.node.kind-section > .children > .node::before, .node.kind-section > .children > .node::after { content: none; }
 .section-count { margin-left: 6px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .new-dot {
   display: inline-block;
@@ -694,8 +693,7 @@ html[data-theme="dark"] .ico.avatar, html[data-theme="dark"] .ico.ico-session, h
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 @media (prefers-reduced-motion: reduce) {
-  .pill.run i { animation: none; }
   .row.flash { animation: none; }
   .empty.loading svg { animation: none; }
-  .chev, .pill-btn, .toast, .row { transition: none; }
+  .chev svg, .fold svg, .pill-btn, .toast, .row { transition: none; }
 }

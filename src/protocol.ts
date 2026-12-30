@@ -35,6 +35,8 @@ export type BoardViewNode = {
   initial?: string | null
   avatarColor?: string | null
   canView: boolean
+  /** Only on `BoardSnapshot.pinned`: its Bot, or its project or workspace; in the tree the parents say so. */
+  from?: string | null
   children: BoardViewNode[]
 }
 

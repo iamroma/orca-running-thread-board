@@ -7,6 +7,7 @@ const SVG = {
   activity: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8.5h2.8l1.5-4.2 2.5 7.4 1.6-3.2h4.6"/></svg>',
   collapse: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.2 8 3l3.5 3.2M4.5 9.8 8 13l3.5-3.2"/></svg>',
   expand: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 3 8 6.2 11.5 3M4.5 13 8 9.8 11.5 13"/></svg>',
+  filterOff: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 3.2h8.1L9.8 7.7M9.5 9.6v2.7l-3 1.4V8.1L3 4"/><path d="M2.2 2.2 13.8 13.8"/></svg>',
   shield: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2 3.2 3.8v3.7c0 2.8 2 4.9 4.8 6.5 2.8-1.6 4.8-3.7 4.8-6.5V3.8L8 2Z"/><path d="m6 7.9 1.5 1.4L10 6.5"/></svg>',
   empty: '<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="20" cy="20" r="13"/><path d="M13 20h4l2.2-5 3.2 10 2.2-5H27"/></svg>',
   warn: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 14 13H2L8 2.2Z"/><path d="M8 6.2v3.2M8 11.3h.01"/></svg>',
@@ -43,7 +44,7 @@ const state = {
   recentView: 'activity',
   /** Task id -> when it was last opened from this board. */
   opened: {},
-  /** Sessions kept in view above the list, in the order they were pinned: `{ id, name }`. */
+  /** Sessions kept in view above the list, in the order they were pinned: `{ id, name }`. Shown last pinned first. */
   pins: [],
   /** In the finished list: hide what was already looked at. Off again whenever a filter changes. */
   unreadOnly: false,
@@ -51,6 +52,8 @@ const state = {
   searchOpen: false,
   query: '',
   agent: null,
+  /** The conditions stay as they are but do not apply, to compare with the whole list. */
+  searchPaused: false,
   /** What the user has looked at since it finished; null until read from storage. */
   review: null,
   loaded: false,
@@ -65,7 +68,7 @@ const OPENED_KEY = 'panel.opened.v1'
 const VIEW_KEY = 'panel.view.v1'
 const PINS_KEY = 'panel.pins.v1'
 /** They take room from the list, and with many of them none stands out. */
-const PINS_MAX = 5
+const PINS_MAX = 10
 const OPENED_KEEP = 50
 /** 最近打开 is for picking up where one left off. Hours rather than a calendar day, so it does not empty at midnight. */
 const OPENED_SHOW_MS = 12 * 3_600_000
@@ -84,6 +87,7 @@ const queryEl = document.getElementById('search-query')
 const queryCountEl = document.getElementById('search-count')
 const queryClearEl = document.getElementById('search-clear')
 const agentEl = document.getElementById('search-agent')
+const pauseEl = document.getElementById('search-toggle')
 const warnEl = document.getElementById('warn')
 const treeEl = document.getElementById('tree')
 const footEl = document.getElementById('foot')
@@ -170,11 +174,12 @@ function timeText(mode, at, now) {
     const ago = fmtFinished(at, now)
     return tr(`${ago}${/\d$/.test(ago) ? ' ' : ''}打开`, `opened ${ago}`)
   }
+  if (mode === 'waited') return fmtWaited(now - at)
   return mode === 'wait' ? `${tr('已等', 'for')} ${fmtWaited(now - at)}` : fmtElapsed(now - at)
 }
 
 /** Each row shows the one time that matters for its status; exact values are in the tooltip. */
-function timeHtml(node) {
+function timeHtml(node, inColumn = false) {
   const duration = node.durationSec != null ? `${tr('耗时', 'took')} ${fmtDur(node.durationSec)}` : ''
   let mode = 'run'
   let at = Number(node.startedAt)
@@ -192,6 +197,8 @@ function timeHtml(node) {
     const stamp = fmtStamp(at, true)
     title = mode === 'wait' ? tr(`${stamp} 开始等待`, `Waiting since ${stamp}`) : tr(`${stamp} 开始运行`, `Running since ${stamp}`)
   }
+  // In a column of its own, next to the status, the bare figure is enough.
+  if (inColumn && mode === 'wait') mode = 'waited'
   return `<span class="time t-${mode}" data-mode="${mode}" data-at="${at}" title="${title}">${timeText(mode, at, Date.now())}</span>`
 }
 
@@ -317,8 +324,13 @@ function foldText(text) {
   return String(text == null ? '' : text).normalize('NFKC').toLowerCase()
 }
 
-function currentSearch() {
+/** What is entered, whether it applies or not. */
+function searchConditions() {
   return { words: foldText(state.query).split(/\s+/).filter(Boolean), agent: state.agent }
+}
+
+function currentSearch() {
+  return state.searchPaused ? { words: [], agent: null } : searchConditions()
 }
 
 function isSearching(search = currentSearch()) {
@@ -469,7 +481,8 @@ function listedUnits(search = currentSearch()) {
 
 /** Agents among the tasks shown, with how many each would leave; the chosen agent itself is ignored. */
 function agentCounts() {
-  const search = { ...currentSearch(), agent: null }
+  // Choosing one also ends a pause, so the keyword counts even then.
+  const search = { ...searchConditions(), agent: null }
   const counts = new Map()
   const add = (agent) => counts.set(agent, (counts.get(agent) || 0) + 1)
   if (isListView()) {
@@ -547,13 +560,24 @@ function allBranchIds(roots) {
   return ids
 }
 
-function pill(status) {
-  if (status === 'working') return '<span class="pill run"><i></i>' + tr('运行中', 'Running') + '</span>'
-  if (status === 'waiting_external') return '<span class="pill hold"><i></i>' + tr('等待中', 'Waiting') + '</span>'
-  if (status === 'waiting' || status === 'blocked') return '<span class="pill wait"><i></i>' + tr('等你处理', 'Needs you') + '</span>'
-  if (status === 'queued') return '<span class="pill queue"><i></i>' + tr('排队中', 'Queued') + '</span>'
-  if (status === 'done') return '<span class="pill done"><i></i>' + tr('已完成', 'Done') + '</span>'
-  return `<span class="pill"><i></i>${esc(status)}</span>`
+const STATUS_DOTS = { waiting: 'wait', blocked: 'wait', working: 'run', waiting_external: 'hold' }
+
+function statusText(status) {
+  return status === 'queued' ? tr('排队中', 'Queued') : STATUS_LABELS[status === 'blocked' ? 'waiting' : status] || esc(status)
+}
+
+/** A group has the most urgent status inside it, so that a folded one still tells that the user is needed. */
+function groupStatus(node) {
+  const counts = node.counts || count(node)
+  return counts.waiting > 0 ? 'waiting' : counts.working > 0 ? 'working' : counts.waitingExternal > 0 ? 'waiting_external' : 'done'
+}
+
+function badgeHtml(node) {
+  const status = isTask(node) ? node.status : groupStatus(node)
+  if (!STATUS_DOTS[status]) return ''
+  // A task's status is also written next to its time.
+  const label = isTask(node) ? 'aria-hidden="true"' : `role="img" aria-label="${statusText(status)}"`
+  return `<i class="badge ${STATUS_DOTS[status]}" ${label}></i>`
 }
 
 /** Clicking a Bot's row folds it, so its avatar is what opens the Bot's chat. */
@@ -564,7 +588,9 @@ function icon(node) {
   else if (node.kind === 'pseudo') { cls = 'ico-pseudo'; glyph = SVG.folder }
   else if (node.kind === 'session') { cls = 'ico-session'; glyph = SVG.chat }
   if (node.status === 'done' && (node.kind === 'session' || node.kind === 'worker')) cls += ' is-muted'
-  if (node.kind !== 'bot' || !canView(node)) return `<span class="ico ${cls}">${glyph}</span>`
+  glyph += badgeHtml(node)
+  const type = { bot: 'Bot', session: tr('会话', 'Session'), worker: 'Worker' }[node.kind]
+  if (node.kind !== 'bot' || !canView(node)) return `<span class="ico ${cls}"${type ? ` title="${type}"` : ''}>${glyph}</span>`
   return `<button class="ico ico-btn ${cls}" type="button" tabindex="-1" data-action="view" data-id="${esc(node.id)}" title="${tr('打开 Bot 的聊天', 'Open the Bot’s chat')}" aria-label="${tr(`打开 ${esc(node.name)} 的聊天`, `Open the chat of ${esc(node.name)}`)}">${glyph}</button>`
 }
 
@@ -574,10 +600,6 @@ function canView(node) {
 
 function isTask(node) {
   return node.kind === 'session' || node.kind === 'worker'
-}
-
-function kindTag(kind, word) {
-  return `<span class="kind-tag tag-${kind}">${word}</span>`
 }
 
 function waitNoteInnerHtml(node) {
@@ -599,76 +621,57 @@ function groupSummary(counts) {
   return `${tr('运行中', 'Running')} ${counts.working} · ${tr('等待中', 'Waiting')} ${counts.waitingExternal} · ${tr('等你处理', 'Needs you')} ${counts.waiting}`
 }
 
-/** In the waiting list the reason matters most, so it gets lines of its own; the heading already says 等待中. */
-function waitUnitSubHtml(node) {
-  const reason = { ...node, waitNote: String(node.waitNote || '').replace(/^(等待中|Waiting on)\s*/, '') }
-  const note = reason.waitNote ? `<div class="unit-wait" title="${esc(reason.waitNote)}">${waitNoteInnerHtml(reason)}</div>` : ''
-  const about = [node.origin, node.agent].filter(Boolean).join(' · ')
-  const parts = [esc(node.origin), node.agent ? `<span class="agent-model">${esc(node.agent)}</span>` : '']
-  return `${note}<div class="unit-origin" title="${esc(about)}">${parts.filter(Boolean).join(' · ')}</div>`
+/** What a fold hides or shows: the Workers of a task, the sessions of a group. */
+function countInside(node) {
+  const kind = isTask(node) ? 'worker' : 'session'
+  let inside = 0
+  for (const child of node.children || []) walk(child, (n) => { if (n.kind === kind) inside += 1 })
+  return inside
 }
 
-function workersInside(node) {
-  let workers = 0
-  for (const child of node.children || []) walk(child, (n) => { if (n.kind === 'worker') workers += 1 })
-  return workers
+/** What a task runs on; its type is told by the icon. In the time lists also where it belongs. */
+function aboutHtml(node) {
+  const agent = typeof node.agent === 'string' && node.agent.trim() ? `<span class="agent-model">${esc(node.agent.trim())}</span>` : ''
+  if (node.unit && state.filter === 'waiting_external') return [esc(node.origin), agent].filter(Boolean).join(' · ')
+  const parts = [agent]
+  const where = typeof node.where === 'string' ? node.where.trim() : ''
+  if (!node.unit && node.kind === 'session' && where && !['Bot 会话', '工作区', 'workspace · 工作区'].includes(where)) parts.push(esc(workerText(where)))
+  return parts.filter(Boolean).join(' · ') || (node.kind === 'session' ? tr('会话', 'Session') : 'Worker')
 }
 
+/** The status is left out of the lists that hold only one. */
+function stateHtml(node) {
+  const listed = node.unit === true
+  const time = openedHtml(node) || timeHtml(node, !listed)
+  return `<span class="state">${listed ? '' : `<span class="status">${statusText(node.status)}</span>`}${time}</span>`
+}
+
+/** Why a task waits, without repeating that it does. */
+function reasonHtml(node) {
+  const waitNote = String(node.waitNote || '').replace(/^(等待中|等你处理|等待你处理：?|Waiting on|Needs you:?)\s*/, '')
+  return waitNote ? `<div class="reason" title="${esc(waitNote)}">${waitNoteInnerHtml({ ...node, waitNote })}</div>` : ''
+}
+
+/** Below the name. Groups have no second line, unless a path tells two of the same name apart. */
 function subHtml(node) {
-  if (node.unit && state.filter === 'waiting_external') return waitUnitSubHtml(node)
-  if (node.unit) {
-    const parts = [kindTag(node.kind, node.kind === 'session' ? tr('会话', 'Session') : 'Worker')]
-    if (node.agent) parts.push(`<span class="agent-model">${esc(node.agent)}</span>`)
-    const workers = workersInside(node)
-    // A search leaves only the matching Workers.
-    if (workers > 0) parts.push(node.hit === undefined
-      ? tr(`含 ${workers} 个 Worker`, plural(workers, 'Worker'))
-      : tr(`匹配 ${workers} 个 Worker`, plural(workers, 'matching Worker')))
-    // One line of its own: the project comes first and stays readable when a long workspace name is cut.
-    const origin = node.origin ? `<div class="unit-origin" title="${esc(node.origin)}">${esc(node.origin)}</div>` : ''
-    return parts.join(' · ') + origin
-  }
-  if (node.kind === 'session') {
-    const agentLabel = typeof node.agent === 'string' ? node.agent.trim() : ''
-    const where = typeof node.where === 'string' ? node.where.trim() : ''
-    const genericWhere = !where || where === 'Bot 会话' || where === '工作区' || where === 'workspace · 工作区'
-    const extra = []
-    if (agentLabel) {
-      extra.push(agentLabel)
-      if (where && !genericWhere) extra.push(workerText(where))
-    } else if (where) {
-      extra.push(workerText(where))
-    }
-    let html = kindTag('session', tr('会话', 'Session'))
-    if (agentLabel) {
-      const parts = [`<span class="agent-model">${esc(agentLabel)}</span>`]
-      if (where && !genericWhere) parts.push(esc(workerText(where)))
-      html += ` · ${parts.join(' · ')}`
-    } else if (extra.length) {
-      html += ` · ${extra.map((part) => esc(part)).join(' · ')}`
-    }
-    // Their Workers start folded there, so say that there are some.
-    const workers = state.filter === 'recent' && !isOpenedView() ? workersInside(node) : 0
-    if (workers > 0) html += ` · ${tr(`${workers} 个 Worker`, plural(workers, 'Worker'))}`
-    if (node.waitNote) {
-      const noteClass = node.status === 'waiting_external' ? 'wait-note wait-hold' : 'wait-note'
-      html += ` · <span class="${noteClass}" title="${esc(node.waitNote)}">${waitNoteInnerHtml(node)}</span>`
-    }
-    return html
-  }
-  if (node.kind === 'worker') {
-    let text = kindTag('worker', 'Worker')
-    if (node.agent) text += ` · <span class="agent-model">${esc(node.agent)}</span>`
-    if (node.waitNote) text += ` · <span class="wait-note" title="${esc(node.waitNote)}">${esc(node.waitNote)}</span>`
-    return text
-  }
   if (node.kind === 'pseudo' && node.where) return `<div class="workspace-path" title="${esc(node.where)}">${esc(node.where)}</div>`
-  return ''
+  if (!isTask(node)) return ''
+  const origin = node.unit && state.filter !== 'waiting_external' && node.origin ? `<div class="unit-origin" title="${esc(node.origin)}">${esc(node.origin)}</div>` : ''
+  const about = aboutHtml(node)
+  return `<div class="sub"><span class="about" title="${about.replace(/<[^>]*>/g, '')}">${about}</span>${stateHtml(node)}</div>${origin}${reasonHtml(node)}`
 }
 
 function chevHtml(id, collapsed) {
   const label = collapsed ? tr('展开', 'Expand') : tr('折叠', 'Collapse')
   return `<button class="chev" type="button" tabindex="-1" data-toggle="${esc(id)}" title="${label}" aria-label="${label}">${SVG.chev}</button>`
+}
+
+/** At the end of the name, so that rows without anything inside need no room for it. */
+function foldHtml(node, collapsed) {
+  const inside = countInside(node)
+  const what = isTask(node) ? tr(`${inside} 个 Worker`, plural(inside, 'Worker')) : tr(`${inside} 个会话`, plural(inside, 'session'))
+  const label = `${collapsed ? tr('展开', 'Expand') : tr('折叠', 'Collapse')} · ${what}`
+  return `<button class="fold" type="button" tabindex="-1" data-toggle="${esc(node.id)}" title="${label}" aria-label="${label}">${inside}${SVG.chev}</button>`
 }
 
 function sectionHtml(section) {
@@ -694,14 +697,9 @@ function nodeHtml(node) {
   const isHold = node.status === 'waiting_external'
   const flashing = state.flash && state.flash.id === node.id && Date.now() < state.flash.until
 
-  const chev = hasKids
-    ? chevHtml(node.id, collapsed)
-    : '<span class="chev-space"></span>'
-
   const rowCls = `row${done ? ' is-done' : ''}${isRunning ? ' is-run' : ''}${isWait ? ' is-wait' : ''}${isHold ? ' is-hold' : ''}${fresh ? ' is-new' : ''}${isTask(node) && !canView(node) ? ' is-static' : ''}${flashing ? ' flash' : ''}`
-  const nodeCls = `node kind-${esc(node.kind)}${collapsed ? ' is-collapsed' : ''}${done ? ' is-done-node' : ''}`
+  const nodeCls = `node kind-${esc(node.kind)}${collapsed ? ' is-collapsed' : hasKids ? ' is-open' : ''}${done ? ' is-done-node' : ''}`
   const aria = hasKids ? ` role="treeitem" aria-expanded="${collapsed ? 'false' : 'true'}"` : ' role="treeitem"'
-  const sub = subHtml(node)
   const title = isTask(node) ? node.name : `${node.name}\n${groupSummary(node.counts || count(node))}`
   // The board holds a week of tasks; what is folded away is not worth building.
   const kidsHtml = hasKids && !collapsed
@@ -710,9 +708,8 @@ function nodeHtml(node) {
 
   return `<div class="${nodeCls}" data-id="${esc(node.id)}"${aria}>` +
     `<div class="${rowCls}" data-row="${esc(node.id)}" tabindex="0">` +
-      chev + icon(node) +
-      `<div class="label"><div class="name" title="${esc(title)}">${fresh ? `<span class="new-dot" role="img" aria-label="${tr('未读', 'Unread')}" title="${tr('完成后还没看过', 'Not looked at since it was done')}"></span>` : ''}${esc(node.name)}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>` +
-      (node.kind === 'pseudo' ? '' : `<div class="meta"><div class="meta-top">${node.unit ? '' : pill(node.status)}${timeHtml(node)}</div>${node.kind === 'session' ? `<div class="meta-pin">${openedHtml(node)}${pinButtonHtml(node.id)}</div>` : openedHtml(node)}</div>`) +
+      icon(node) +
+      `<div class="label"><div class="line"><div class="name" title="${esc(title)}">${fresh ? `<span class="new-dot" role="img" aria-label="${tr('未读', 'Unread')}" title="${tr('完成后还没看过', 'Not looked at since it was done')}"></span>` : ''}${esc(node.name)}</div>${node.kind === 'session' ? pinButtonHtml(node.id) : ''}${hasKids ? foldHtml(node, collapsed) : ''}</div>${subHtml(node)}</div>` +
     '</div>' + kidsHtml + '</div>'
 }
 
@@ -767,6 +764,28 @@ const RECENT_VIEWS = {
   opened: { get label() { return tr('最近打开', 'Recently opened') }, get title() { return tr('最近 12 小时你从看板打开过的任务，按树形展示，最近打开的在前；直接在 Orca 里切换的不会记录', 'Tasks you opened from this board in the last 12 hours, as a tree, last opened first; switching inside Orca itself is not recorded') } },
 }
 
+/** Rarely changed, and remembered, so a menu instead of a row of buttons. */
+function rangeHtml() {
+  if (state.filter !== 'recent' || isOpenedView()) return ''
+  const label = tr('最近活跃的时间范围', 'How far back to look')
+  const options = Object.keys(RANGES).map((range) => `<option value="${range}"${range === state.range ? ' selected' : ''}>${RANGES[range].label}</option>`)
+  return `<span class="p-range"><select data-stub="range" title="${label}" aria-label="${label}">${options.join('')}</select>${SVG.chev}</span>`
+}
+
+/** Both act on the list only, so they sit in its title. */
+function listToolsHtml() {
+  const expanded = anyExpanded(displayedRoots())
+  const fold = expanded ? tr('全部折叠', 'Collapse all') : tr('全部展开', 'Expand all')
+  const search = state.searchOpen ? tr('关闭搜索并清空条件', 'Close and clear the search') : tr('搜索与按 Agent 筛选', 'Search and filter by agent')
+  return `<button class="list-tool${state.searchOpen ? ' is-active' : ''}" type="button" data-stub="search" title="${search}" aria-label="${search}" aria-expanded="${state.searchOpen ? 'true' : 'false'}">${SVG.search}</button>` +
+    `<button class="list-tool" type="button" data-stub="collapseAll" title="${fold}" aria-label="${fold}">${expanded ? SVG.collapse : SVG.expand}</button>`
+}
+
+function listBarHtml() {
+  if (!state.loaded) return ''
+  return `<div class="list-title"><div class="block-title">${tr('任务列表', 'Tasks')}</div><span class="p-spacer"></span>${rangeHtml()}${listToolsHtml()}</div>${doneBarHtml()}${recentBarHtml()}`
+}
+
 function recentBarHtml() {
   if (state.filter !== 'recent') return ''
   const views = Object.keys(RECENT_VIEWS).map((view) => {
@@ -774,12 +793,7 @@ function recentBarHtml() {
     return `<button class="${on ? 'is-active' : ''}" type="button" data-stub="recentView" data-view="${view}" title="${RECENT_VIEWS[view].title}" aria-pressed="${on ? 'true' : 'false'}">${RECENT_VIEWS[view].label}</button>`
   })
   const viewsHtml = `<div class="p-views" role="group" aria-label="${tr('最近的内容', 'What to list')}">${views.join('')}</div>`
-  if (isOpenedView()) return viewsHtml
-  const choices = Object.keys(RANGES).map((range) => {
-    const on = range === state.range
-    return `<button class="${on ? 'is-active' : ''}" type="button" data-stub="range" data-range="${range}" aria-pressed="${on ? 'true' : 'false'}">${RANGES[range].label}</button>`
-  })
-  return `${viewsHtml}<div class="p-range" role="group" aria-label="${tr('最近活跃的时间范围', 'How far back to look')}">${choices.join('')}</div>`
+  return viewsHtml
 }
 
 function themeButtonHtml() {
@@ -797,12 +811,13 @@ function isPinned(id) {
   return state.pins.some((pin) => pin.id === id)
 }
 
-function pinButtonHtml(id) {
+function pinButtonHtml(id, dot = '') {
   const on = isPinned(id)
   const label = on ? tr('取消固定', 'Unpin') : tr('固定到上方', 'Pin to the top')
-  return `<button class="pin-btn${on ? ' is-on' : ''}" type="button" tabindex="${on ? 0 : -1}" data-action="pin" data-id="${esc(id)}" title="${label}" aria-label="${label}" aria-pressed="${on ? 'true' : 'false'}">${SVG.pin}</button>`
+  return `<button class="pin-btn${on ? ' is-on' : ''}" type="button" tabindex="${on ? 0 : -1}" data-action="pin" data-id="${esc(id)}" title="${label}" aria-label="${label}" aria-pressed="${on ? 'true' : 'false'}">${dot}${SVG.pin}</button>`
 }
 
+/** The dot leads, so that one look down the edge tells which one needs the user; hovered, it is the pin. */
 function pinHtml(pin) {
   const path = findPath(pin.id) || []
   const node = findNode(pin.id)
@@ -811,39 +826,31 @@ function pinHtml(pin) {
   const gone = !node && (state.snapshot.missing || []).includes(pin.id)
   const fresh = Boolean(node) && isNew(node)
   const above = path.slice(0, -1).filter((parent) => parent.id !== 'pseudo:workspaces').map((parent) => parent.name)
-  const title = [[...above, name].join(' › '), node ? node.waitNote : ''].filter(Boolean).join('\n')
-  const status = node ? pill(node.status) + timeHtml(node) : gone ? `<span class="time t-done">${tr('已不在 Orca 中', 'No longer in Orca')}</span>` : ''
-  const wait = node && node.status === 'waiting' ? ' is-wait' : ''
-  return `<div class="p-pin${wait}${gone ? ' is-gone' : ''}">${pinButtonHtml(pin.id)}` +
+  const from = above[0] || (node && node.from) || ''
+  const title = [[...(above.length ? above : [from]), name].filter(Boolean).join(' › '), node ? node.waitNote : '', fresh ? tr('完成后还没看过', 'Not looked at since it was done') : ''].filter(Boolean).join('\n')
+  const status = gone ? tr('已不在 Orca 中', 'No longer in Orca') : !node ? '' : fresh ? tr('未读', 'Unread') : statusText(node.status)
+  const dot = `<i class="pin-dot ${node ? (fresh ? 'new' : STATUS_DOTS[node.status] || '') : ''}"></i>`
+  return `<div class="p-pin${gone ? ' is-gone' : ''}">${pinButtonHtml(pin.id, dot)}` +
     `<button class="pin-open" type="button" data-action="view" data-id="${esc(pin.id)}" title="${esc(title)}"${node && canView(node) ? '' : ' disabled'}>` +
-    `<span class="pin-name">${fresh ? `<span class="new-dot" role="img" aria-label="${tr('未读', 'Unread')}"></span>` : ''}${esc(name)}</span>${status}</button></div>`
+    `<span class="pin-text"><span class="pin-name">${esc(name)}</span><span class="pin-from">${esc(from)}</span></span><span class="pin-status">${status}</span>${node ? timeHtml(node, true) : ''}</button></div>`
 }
 
 /** In the head, so it stays put whatever tile, search or scroll position the list below has. */
 function pinsHtml() {
   if (state.pins.length === 0) return ''
   const label = tr('已固定', 'Pinned')
-  return `<div class="p-pins" role="group" aria-label="${label}"><div class="pins-title">${label} ${state.pins.length}</div>${state.pins.map(pinHtml).join('')}</div>`
+  return `<div class="p-pins" role="group" aria-label="${label}"><div class="block-title">${label} <b>${state.pins.length}</b></div><div class="pins-rows">${[...state.pins].reverse().map(pinHtml).join('')}</div></div>`
 }
 
-function headHtml(stats, roots) {
+function headHtml(stats) {
   const loaded = state.loaded
-  const expanded = loaded ? anyExpanded(roots) : false
-  const title = expanded ? tr('全部折叠', 'Collapse all') : tr('全部展开', 'Expand all')
-  const collapseBtn = loaded
-    ? `<button class="p-iconbtn" type="button" data-stub="collapseAll" title="${title}" aria-label="${title}">${expanded ? SVG.collapse : SVG.expand}</button>`
-    : ''
-  const searchTitle = state.searchOpen ? tr('关闭搜索并清空条件', 'Close and clear the search') : tr('搜索与按 Agent 筛选', 'Search and filter by agent')
-  const searchBtn = loaded
-    ? `<button class="p-iconbtn${state.searchOpen ? ' is-active' : ''}" type="button" data-stub="search" title="${searchTitle}" aria-label="${searchTitle}" aria-expanded="${state.searchOpen ? 'true' : 'false'}">${SVG.search}</button>`
-    : ''
   return '<div class="p-head">' +
     '<div class="p-title-row">' +
       `<span class="p-activity">${SVG.activity}</span>` +
       `<span class="p-title">${tr('运行线程', 'Threads')}</span>` +
       (state.version ? `<span class="p-version" title="${tr('插件版本', 'Plugin version')} ${esc(state.version)}">v${esc(state.version)}</span>` : '') +
       (loaded ? '' : `<span class="p-count">${tr('正在读取…', 'Loading…')}</span>`) +
-      '<span class="p-spacer"></span>' + langButtonHtml() + themeButtonHtml() + searchBtn + collapseBtn +
+      '<span class="p-spacer"></span>' + langButtonHtml() + themeButtonHtml() +
     '</div>' +
     (loaded ? tilesHtml(stats) + pinsHtml() : '') +
   '</div>'
@@ -917,11 +924,17 @@ function emptyFilteredHtml() {
     '</div>'
 }
 
+let shownListBar = ''
+
 function renderHead() {
   const snap = state.snapshot
-  headEl.innerHTML = headHtml(totalStats(snap.roots), displayedRoots())
-  // What steers the list sits with it in its frame.
-  listBarEl.innerHTML = state.loaded ? doneBarHtml() + recentBarHtml() : ''
+  // With many pins they scroll in their own frame; a refresh must not jump back to the top.
+  const scrolled = [...headEl.querySelectorAll('.pins-rows')].map((el) => el.scrollTop)[0] || 0
+  headEl.innerHTML = headHtml(totalStats(snap.roots))
+  if (scrolled) for (const el of headEl.querySelectorAll('.pins-rows')) el.scrollTop = scrolled
+  // What steers the list sits with it in its frame. Replacing it would close the menu while it is being used.
+  const bar = listBarHtml()
+  if (bar !== shownListBar) listBarEl.innerHTML = shownListBar = bar
 }
 
 function renderWarn() {
@@ -969,6 +982,14 @@ function renderSearch() {
   queryCountEl.textContent = isSearching() ? tr(`${hitCount()} 条`, `${hitCount()} found`) : ''
   queryClearEl.hidden = !queryEl.value
   agentEl.classList.toggle('is-active', Boolean(state.agent))
+  const entered = isSearching(searchConditions())
+  const paused = entered && state.searchPaused
+  const label = paused ? tr('恢复搜索条件', 'Apply the search again') : tr('暂停搜索条件，内容保留', 'Pause the search and keep what is entered')
+  searchEl.classList.toggle('is-paused', paused)
+  pauseEl.classList.toggle('is-active', entered && !paused)
+  pauseEl.disabled = !entered
+  pauseEl.title = pauseEl.ariaLabel = label
+  pauseEl.innerHTML = paused ? SVG.filterOff : SVG.filter
   // Replacing the options would close the menu while it is being used.
   if (document.activeElement === agentEl) return
   const counts = agentCounts()
@@ -1280,7 +1301,10 @@ function queryChanged() {
   queryClearEl.hidden = !queryEl.value
   clearTimeout(queryTimer)
   queryTimer = setTimeout(() => {
-    if (queryEl.value !== state.query) refilter(() => { state.query = queryEl.value })
+    if (queryEl.value !== state.query) refilter(() => {
+      state.query = queryEl.value
+      if (state.query) state.searchPaused = false
+    })
   }, 150)
 }
 
@@ -1289,8 +1313,15 @@ function clearSearch(agentToo) {
   queryEl.value = ''
   refilter(() => {
     state.query = ''
-    if (agentToo) state.agent = null
+    if (agentToo) {
+      state.agent = null
+      state.searchPaused = false
+    }
   })
+}
+
+function togglePause() {
+  if (isSearching(searchConditions())) refilter(() => { state.searchPaused = !state.searchPaused })
 }
 
 function toggleSearch() {
@@ -1593,6 +1624,10 @@ function bindEvents() {
       queryEl.focus()
       return
     }
+    if (target.dataset.stub === 'searchToggle') {
+      togglePause()
+      return
+    }
     if (target.dataset.stub === 'unreadOnly') {
       toggleUnreadOnly()
       return
@@ -1606,10 +1641,6 @@ function bindEvents() {
     }
     if (target.dataset.stub === 'recentView') {
       chooseRecentView(target.dataset.view)
-      return
-    }
-    if (target.dataset.stub === 'range') {
-      chooseRange(target.dataset.range)
       return
     }
     if (target.dataset.stub === 'seenAll') {
@@ -1647,7 +1678,11 @@ function bindEvents() {
     if (queryEl && event.target === queryEl) queryChanged()
   })
   document.addEventListener('change', (event) => {
-    if (agentEl && event.target === agentEl) refilter(() => { state.agent = agentEl.value || null })
+    if (agentEl && event.target === agentEl) refilter(() => {
+      state.agent = agentEl.value || null
+      if (state.agent) state.searchPaused = false
+    })
+    else if (event.target && event.target.dataset && event.target.dataset.stub === 'range') chooseRange(event.target.value)
   })
   document.addEventListener('focusout', (event) => {
     if (agentEl && event.target === agentEl) setTimeout(renderSearch, 0)
