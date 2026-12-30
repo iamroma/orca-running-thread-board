@@ -38,24 +38,12 @@ export type BoardViewNode = {
   children: BoardViewNode[]
 }
 
-/** Tasks that finished since local midnight and are still finished, closed ones included. */
-export type TodayStats = {
-  workers: number
-  /** Approximate: Orca only reports a finished session's last activity. */
-  sessions: number
-  /** Median run time of those Workers in whole seconds; null when none has a known duration. */
-  workerMedianSec: number | null
-  /** Some history could not be read, so the counts are lower bounds. */
-  partial: boolean
-}
-
 export type BoardStats = {
   liveSessions: number
   runningWorkers: number
   queuedWorkers: number
   waiting: number
   waitingExternal: number
-  today: TodayStats
 }
 
 export type BoardSnapshot = {
@@ -63,6 +51,10 @@ export type BoardSnapshot = {
   generatedAt: number
   stats: BoardStats
   roots: BoardViewNode[]
+  /** Pinned sessions that are no longer on the board, such as those past the 7 days; not in any count. */
+  pinned?: BoardViewNode[]
+  /** Pinned node ids that Orca does not know any more; not given while its lists are unread. */
+  missing?: string[]
 }
 
 export type BoardGetResponse = {
@@ -86,7 +78,7 @@ export type BoardOpenItemResponse = BoardViewResponse
 
 declare module 'orca' {
   interface PluginRequests {
-    'board.get': { input?: Record<string, never> | undefined; output: BoardGetResponse }
+    'board.get': { input?: { pinned?: string[] } | undefined; output: BoardGetResponse }
     'board.view': { input: { id: string }; output: BoardViewResponse }
     'board.openItem': { input: { id: string }; output: BoardOpenItemResponse }
   }

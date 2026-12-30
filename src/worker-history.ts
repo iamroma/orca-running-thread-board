@@ -170,6 +170,8 @@ export function createWorkerHistoryReader(options: WorkerHistoryOptions): Worker
   let pagedAll = false
   let lineage = new Map<string, WorkerLineage>()
   const retryAt = new Map<string, number>()
+  /** Workers of a paired machine that this one has no lineage of. That will not change, so it is no failure. */
+  const elsewhere = new Set<string>()
   let cacheLoaded = false
   let cacheDirty = false
   let savedAt = -Infinity
@@ -223,6 +225,7 @@ export function createWorkerHistoryReader(options: WorkerHistoryOptions): Worker
     const active = workerIsActive(row)
     const cached = lineage.get(id)
     if (cached && (cached.final || active)) return cached
+    if (elsewhere.has(id)) return null
     if (now() < (retryAt.get(id) ?? 0)) return cached ?? null
     try {
       const result = (await cli.run('dispatchShow', { taskId }) ?? {}) as JsonObject
@@ -239,6 +242,10 @@ export function createWorkerHistoryReader(options: WorkerHistoryOptions): Worker
         }
       }
       const value = lineageOf(dispatch, row, !active)
+      if (value.createdAt === null && !value.creatorSessionId && row.server) {
+        elsewhere.add(id)
+        return null
+      }
       if (value.createdAt === null && !value.creatorSessionId) throw new Error('没有返回派发信息')
       lineage.set(id, value)
       retryAt.delete(id)
@@ -353,7 +360,7 @@ export function createWorkerHistoryReader(options: WorkerHistoryOptions): Worker
       const item = lineage.get(id)
       const active = workerIsActive(row)
       if (!past && !active && item?.createdAt != null && item.createdAt < cutoff - LINEAGE_MARGIN_MS) past = true
-      if (item && (item.final || active)) continue
+      if ((item && (item.final || active)) || elsewhere.has(id)) continue
       const assignee = sessionOfIncarnation(row?.resource?.endpointIncarnation)
       if (!past || active || item || (assignee && activeSessionIds.has(assignee))) due.push(row)
     }
@@ -370,12 +377,16 @@ export function createWorkerHistoryReader(options: WorkerHistoryOptions): Worker
         failure = error
       }
     })
-    const missing = due.filter((row) => str(row.taskId) && !workerIsActive(row) && !lineage.get(idOf(row) ?? '')?.final)
+    const missing = due.filter((row) => {
+      const id = idOf(row) ?? ''
+      return str(row.taskId) && !workerIsActive(row) && !lineage.get(id)?.final && !elsewhere.has(id)
+    })
     if (failure) warnings.push(`Worker 来源信息读取失败：${errorMessage(failure)}`)
     else if (missing.length > 0) warnings.push(`正在读取历史 Worker，还剩 ${missing.length} 个`)
     if (pagedAll) {
       for (const id of lineage.keys()) if (!known.has(id)) lineage.delete(id)
       for (const id of retryAt.keys()) if (!known.has(id)) retryAt.delete(id)
+      for (const id of elsewhere) if (!known.has(id)) elsewhere.delete(id)
     }
     saveCache(at)
     return { rows, lineage, complete: pagedAll && missing.length === 0 }

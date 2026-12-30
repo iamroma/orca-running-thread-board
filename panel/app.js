@@ -14,6 +14,7 @@ const SVG = {
   moon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"><path d="M13.4 9.6A5.7 5.7 0 0 1 6.4 2.6a5.7 5.7 0 1 0 7 7Z"/></svg>',
   search: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/></svg>',
   checks: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m1.8 8.6 2.9 2.9 6-6.6M7.9 11.1l.4.4 6-6.6"/></svg>',
+  pin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path class="pin-body" d="M5.6 2.2h4.8l-.6 4.1 2.2 2.2v1.3H4V8.5l2.2-2.2-.6-4.1Z"/><path d="M8 9.8V14"/></svg>',
   filter: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M2.3 3.2h11.4L9.5 8.1v4.2l-3 1.4V8.1L2.3 3.2Z"/></svg>',
 }
 
@@ -42,6 +43,8 @@ const state = {
   recentView: 'activity',
   /** Task id -> when it was last opened from this board. */
   opened: {},
+  /** Sessions kept in view above the list, in the order they were pinned: `{ id, name }`. */
+  pins: [],
   /** In the finished list: hide what was already looked at. Off again whenever a filter changes. */
   unreadOnly: false,
   /** Search on top of the filter. Closing it clears both conditions, so none can stay on unseen. */
@@ -60,6 +63,9 @@ const LANG_KEY = 'panel.lang.v1'
 const REVIEW_KEY = 'panel.reviewed.v1'
 const OPENED_KEY = 'panel.opened.v1'
 const VIEW_KEY = 'panel.view.v1'
+const PINS_KEY = 'panel.pins.v1'
+/** They take room from the list, and with many of them none stands out. */
+const PINS_MAX = 5
 const OPENED_KEEP = 50
 /** 最近打开 is for picking up where one left off. Hours rather than a calendar day, so it does not empty at midnight. */
 const OPENED_SHOW_MS = 12 * 3_600_000
@@ -72,6 +78,7 @@ let langChosen = false
 let viewChosen = false
 
 const headEl = document.getElementById('head')
+const listBarEl = document.getElementById('list-bar')
 const searchEl = document.getElementById('search')
 const queryEl = document.getElementById('search-query')
 const queryCountEl = document.getElementById('search-count')
@@ -222,7 +229,8 @@ function findPath(id, list, trail) {
 
 function findNode(id) {
   const path = findPath(id)
-  return path ? path[path.length - 1] : null
+  if (path) return path[path.length - 1]
+  return (state.snapshot.pinned || []).find((node) => node.id === id) || null
 }
 
 /** Calendar days, because that is how one looks for something; 7 days is as long as tasks are kept. */
@@ -486,12 +494,11 @@ function hitCount() {
 /** 遍历可见任务树。状态分组按会话和 Worker 各自的状态计数，容器不计入。 */
 function count(node) {
   const out = {
-    liveSessions: 0, working: 0, workingSessions: 0, workingWorkers: 0, done: 0,
+    working: 0, workingSessions: 0, workingWorkers: 0, done: 0,
     waiting: 0, waitingExternal: 0, waitingSince: null,
   }
   walk(node, (n) => {
     if (n.kind !== 'session' && n.kind !== 'worker') return
-    if (n.kind === 'session' && n.status !== 'done') out.liveSessions += 1
     if (n.status === 'working') {
       out.working += 1
       if (n.kind === 'session') out.workingSessions += 1
@@ -587,6 +594,7 @@ function waitNoteInnerHtml(node) {
   return escapedText.slice(0, index) + button + escapedText.slice(index + escapedLabel.length)
 }
 
+/** Counts of a group; its row is one line, so they are only in the tooltip of its name. */
 function groupSummary(counts) {
   return `${tr('运行中', 'Running')} ${counts.working} · ${tr('等待中', 'Waiting')} ${counts.waitingExternal} · ${tr('等你处理', 'Needs you')} ${counts.waiting}`
 }
@@ -607,11 +615,6 @@ function workersInside(node) {
 }
 
 function subHtml(node) {
-  if (node.kind === 'bot') {
-    const s = node.counts || count(node)
-    const status = s.liveSessions > 0 ? `<div>${kindTag('bot', 'Bot')} · ${tr(`${s.liveSessions} 个会话在跑`, plural(s.liveSessions, 'open session'))}</div>` : ''
-    return `${status}<div class="workspace-summary">${groupSummary(s)}</div>`
-  }
   if (node.unit && state.filter === 'waiting_external') return waitUnitSubHtml(node)
   if (node.unit) {
     const parts = [kindTag(node.kind, node.kind === 'session' ? tr('会话', 'Session') : 'Worker')]
@@ -659,11 +662,7 @@ function subHtml(node) {
     if (node.waitNote) text += ` · <span class="wait-note" title="${esc(node.waitNote)}">${esc(node.waitNote)}</span>`
     return text
   }
-  if (node.kind === 'pseudo') {
-    const ps = node.counts || count(node)
-    const path = node.where ? `<div class="workspace-path" title="${esc(node.where)}">${esc(node.where)}</div>` : ''
-    return `<div class="workspace-summary">${groupSummary(ps)}</div>${path}`
-  }
+  if (node.kind === 'pseudo' && node.where) return `<div class="workspace-path" title="${esc(node.where)}">${esc(node.where)}</div>`
   return ''
 }
 
@@ -702,6 +701,8 @@ function nodeHtml(node) {
   const rowCls = `row${done ? ' is-done' : ''}${isRunning ? ' is-run' : ''}${isWait ? ' is-wait' : ''}${isHold ? ' is-hold' : ''}${fresh ? ' is-new' : ''}${isTask(node) && !canView(node) ? ' is-static' : ''}${flashing ? ' flash' : ''}`
   const nodeCls = `node kind-${esc(node.kind)}${collapsed ? ' is-collapsed' : ''}${done ? ' is-done-node' : ''}`
   const aria = hasKids ? ` role="treeitem" aria-expanded="${collapsed ? 'false' : 'true'}"` : ' role="treeitem"'
+  const sub = subHtml(node)
+  const title = isTask(node) ? node.name : `${node.name}\n${groupSummary(node.counts || count(node))}`
   // The board holds a week of tasks; what is folded away is not worth building.
   const kidsHtml = hasKids && !collapsed
     ? `<div class="children" role="group">${kids.map(nodeHtml).join('')}</div>`
@@ -710,8 +711,8 @@ function nodeHtml(node) {
   return `<div class="${nodeCls}" data-id="${esc(node.id)}"${aria}>` +
     `<div class="${rowCls}" data-row="${esc(node.id)}" tabindex="0">` +
       chev + icon(node) +
-      `<div class="label"><div class="name" title="${esc(node.name)}">${fresh ? `<span class="new-dot" role="img" aria-label="${tr('未读', 'Unread')}" title="${tr('完成后还没看过', 'Not looked at since it was done')}"></span>` : ''}${esc(node.name)}</div><div class="sub">${subHtml(node)}</div></div>` +
-      (node.kind === 'pseudo' ? '' : `<div class="meta"><div class="meta-top">${node.unit ? '' : pill(node.status)}${timeHtml(node)}</div>${openedHtml(node)}</div>`) +
+      `<div class="label"><div class="name" title="${esc(title)}">${fresh ? `<span class="new-dot" role="img" aria-label="${tr('未读', 'Unread')}" title="${tr('完成后还没看过', 'Not looked at since it was done')}"></span>` : ''}${esc(node.name)}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>` +
+      (node.kind === 'pseudo' ? '' : `<div class="meta"><div class="meta-top">${node.unit ? '' : pill(node.status)}${timeHtml(node)}</div>${node.kind === 'session' ? `<div class="meta-pin">${openedHtml(node)}${pinButtonHtml(node.id)}</div>` : openedHtml(node)}</div>`) +
     '</div>' + kidsHtml + '</div>'
 }
 
@@ -741,23 +742,8 @@ function tilesHtml(stats) {
     tileHtml('waiting', tr('等你处理', 'Needs you'), stats.waiting, tr('需要你回答或批准的会话与 Worker', 'Sessions and Workers that need your answer or approval'), longest) +
     tileHtml('working', tr('运行中', 'Running'), stats.working, tr(`会话 ${stats.workingSessions} · Worker ${stats.workingWorkers}（Worker 在跑时，其所属会话也计入）`, `${plural(stats.workingSessions, 'session')} · ${plural(stats.workingWorkers, 'Worker')} (a session counts while one of its Workers runs)`)) +
     tileHtml('waiting_external', tr('等待中', 'Waiting'), stats.waitingExternal, tr('在等外部条件，不需要你处理', 'Waiting for something external, nothing for you to do')) +
-    tileHtml('done', tr('已完成', 'Done'), stats.done, tr('最近 7 天内完成的任务，与下方「今日完成」口径不同', 'Tasks done in the last 7 days, counted differently from “Done today” below') + (fresh > 0 ? tr(`；其中 ${fresh} 条完成后还没看过`, `; ${fresh} not looked at since`) : ''), unseen) +
+    tileHtml('done', tr('已完成', 'Done'), stats.done, tr('最近 7 天内完成的任务', 'Tasks done in the last 7 days') + (fresh > 0 ? tr(`；其中 ${fresh} 条完成后还没看过`, `; ${fresh} not looked at since`) : ''), unseen) +
   '</div>'
-}
-
-function todayHtml(today) {
-  if (!today) return ''
-  const least = today.partial ? '≥' : ''
-  const workers = `${least}${Number(today.workers) || 0}`
-  const sessions = `${least}${Number(today.sessions) || 0}`
-  const parts = [tr(`今日完成 Worker ${workers}`, `Done today: ${plural(workers, 'Worker')}`), tr(`会话 ${sessions}`, plural(sessions, 'session'))]
-  if (today.workerMedianSec != null) {
-    const sec = today.workerMedianSec
-    parts.push(`${tr('Worker 耗时中位数', 'median Worker time')} ${fmtDur(sec < 60 ? sec : Math.round(sec / 60) * 60)}`)
-  }
-  const title = tr('今天结束且目前仍为已完成的任务；会话按最后活动时间近似。已完成任务在看板保留 7 天', 'Tasks that ended today and are still done; for sessions the last activity is used. Done tasks stay on the board for 7 days') +
-    (today.partial ? tr('。部分历史尚未读完，实际数量可能更多', '. Some history is still unread, so there may be more') : '')
-  return `<div class="p-today" title="${esc(title)}">${parts.map((part) => `<span>${part}</span>`).join(' · ')}</div>`
 }
 
 function doneBarHtml() {
@@ -807,6 +793,39 @@ function langButtonHtml() {
   return `<button class="p-iconbtn p-lang" type="button" data-stub="lang" title="${title}" aria-label="${title}">${tr('EN', '中')}</button>`
 }
 
+function isPinned(id) {
+  return state.pins.some((pin) => pin.id === id)
+}
+
+function pinButtonHtml(id) {
+  const on = isPinned(id)
+  const label = on ? tr('取消固定', 'Unpin') : tr('固定到上方', 'Pin to the top')
+  return `<button class="pin-btn${on ? ' is-on' : ''}" type="button" tabindex="${on ? 0 : -1}" data-action="pin" data-id="${esc(id)}" title="${label}" aria-label="${label}" aria-pressed="${on ? 'true' : 'false'}">${SVG.pin}</button>`
+}
+
+function pinHtml(pin) {
+  const path = findPath(pin.id) || []
+  const node = findNode(pin.id)
+  const name = node ? node.name : pin.name
+  // Without a node the worker may just not have looked for it yet.
+  const gone = !node && (state.snapshot.missing || []).includes(pin.id)
+  const fresh = Boolean(node) && isNew(node)
+  const above = path.slice(0, -1).filter((parent) => parent.id !== 'pseudo:workspaces').map((parent) => parent.name)
+  const title = [[...above, name].join(' › '), node ? node.waitNote : ''].filter(Boolean).join('\n')
+  const status = node ? pill(node.status) + timeHtml(node) : gone ? `<span class="time t-done">${tr('已不在 Orca 中', 'No longer in Orca')}</span>` : ''
+  const wait = node && node.status === 'waiting' ? ' is-wait' : ''
+  return `<div class="p-pin${wait}${gone ? ' is-gone' : ''}">${pinButtonHtml(pin.id)}` +
+    `<button class="pin-open" type="button" data-action="view" data-id="${esc(pin.id)}" title="${esc(title)}"${node && canView(node) ? '' : ' disabled'}>` +
+    `<span class="pin-name">${fresh ? `<span class="new-dot" role="img" aria-label="${tr('未读', 'Unread')}"></span>` : ''}${esc(name)}</span>${status}</button></div>`
+}
+
+/** In the head, so it stays put whatever tile, search or scroll position the list below has. */
+function pinsHtml() {
+  if (state.pins.length === 0) return ''
+  const label = tr('已固定', 'Pinned')
+  return `<div class="p-pins" role="group" aria-label="${label}"><div class="pins-title">${label} ${state.pins.length}</div>${state.pins.map(pinHtml).join('')}</div>`
+}
+
 function headHtml(stats, roots) {
   const loaded = state.loaded
   const expanded = loaded ? anyExpanded(roots) : false
@@ -826,7 +845,7 @@ function headHtml(stats, roots) {
       (loaded ? '' : `<span class="p-count">${tr('正在读取…', 'Loading…')}</span>`) +
       '<span class="p-spacer"></span>' + langButtonHtml() + themeButtonHtml() + searchBtn + collapseBtn +
     '</div>' +
-    (loaded ? tilesHtml(stats) + todayHtml(state.snapshot.stats && state.snapshot.stats.today) + doneBarHtml() + recentBarHtml() : '') +
+    (loaded ? tilesHtml(stats) + pinsHtml() : '') +
   '</div>'
 }
 
@@ -901,6 +920,8 @@ function emptyFilteredHtml() {
 function renderHead() {
   const snap = state.snapshot
   headEl.innerHTML = headHtml(totalStats(snap.roots), displayedRoots())
+  // What steers the list sits with it in its frame.
+  listBarEl.innerHTML = state.loaded ? doneBarHtml() + recentBarHtml() : ''
 }
 
 function renderWarn() {
@@ -969,7 +990,7 @@ function renderAll() {
 
 function updateTicking() {
   if (document.visibilityState !== 'visible') return
-  for (const el of treeEl.querySelectorAll('.time[data-at]')) {
+  for (const el of [...treeEl.querySelectorAll('.time[data-at]'), ...headEl.querySelectorAll('.time[data-at]')]) {
     const text = timeText(el.dataset.mode, Number(el.dataset.at), Date.now())
     if (text !== el.textContent) el.textContent = text
   }
@@ -1024,7 +1045,7 @@ function flashRow(id) {
 }
 
 function applySnapshot(snapshot) {
-  const key = JSON.stringify({ stats: snapshot.stats, roots: snapshot.roots })
+  const key = JSON.stringify({ stats: snapshot.stats, roots: snapshot.roots, pinned: snapshot.pinned, missing: snapshot.missing })
   const changed = key !== state.snapshotKey
   // Not `loaded`, which a failed first reading sets too.
   const first = !state.snapshotKey
@@ -1090,7 +1111,7 @@ function refreshBoard() {
   if (!getInFlight) {
     getInFlight = (async () => {
       try {
-        const answer = await request('board.get', {})
+        const answer = await request('board.get', { pinned: state.pins.map((pin) => pin.id) })
         applyGetResponse(answer)
       } catch (error) {
         applyGetFailure(error)
@@ -1132,6 +1153,7 @@ function startPollingNow() {
   stopTimer()
   void loadReview()
   void loadOpened()
+  void syncPins()
   void pollOnce()
 }
 
@@ -1146,7 +1168,7 @@ async function handleView(id) {
     if (result && result.ok) {
       expandAncestors(id)
       if (isTask(node)) markOpened(id)
-      if (doneUnits().some((unit) => unit.id === id && isNew(unit))) markSeen({ since: 0, seen: { [id]: Date.now() } })
+      if (isNew(node) && (node.kind === 'session' || doneUnits().some((unit) => unit.id === id))) markSeen({ since: 0, seen: { [id]: Date.now() } })
       flashRow(id)
       showToast(workerText(result.message) || fallbackOpenMessage(node))
       void refreshBoard()
@@ -1370,6 +1392,54 @@ async function saveOpened() {
   }
 }
 
+function parsePins(value) {
+  const pins = Array.isArray(value) ? value : []
+  return pins
+    .filter((pin) => pin && typeof pin.id === 'string' && pin.id.startsWith('session:'))
+    .map((pin) => ({ id: pin.id, name: String(pin.name || pin.id) }))
+    .slice(0, PINS_MAX)
+}
+
+let pinsTask = Promise.resolve()
+
+/**
+ * Reads the pins and, given a change, applies it to what is stored rather than to what is on screen: another
+ * window may have pinned something meanwhile. One at a time, so quick clicks cannot overwrite each other.
+ */
+function syncPins(change) {
+  pinsTask = pinsTask.then(async () => {
+    try {
+      const stored = parsePins(await window.orca.storage.get(PINS_KEY))
+      const pins = change ? change(stored) : stored
+      if (change) await window.orca.storage.set(PINS_KEY, pins)
+      state.pins = pins
+    } catch (error) {
+      // Without a change it is read again when the panel is shown again.
+      if (change) showToast(`${tr('已更改，但没能保存：', 'Changed, but not saved: ')}${errText(error)}`)
+      return
+    }
+    if (state.loaded) renderAll()
+  })
+  return pinsTask
+}
+
+function togglePin(id) {
+  const node = findNode(id)
+  const pinned = isPinned(id)
+  if (!pinned && !node) return
+  if (!pinned && state.pins.length >= PINS_MAX) {
+    showToast(tr(`最多固定 ${PINS_MAX} 个，先取消一个再固定`, `Up to ${PINS_MAX} pins; remove one first`))
+    return
+  }
+  const change = (pins) => {
+    const others = pins.filter((pin) => pin.id !== id)
+    return (pinned ? others : [...others, { id, name: node.name }]).slice(0, PINS_MAX)
+  }
+  state.pins = change(state.pins)
+  renderAll()
+  void syncPins(change)
+}
+
 function markAllSeen() {
   const fresh = listedUnits().filter(isNew)
   if (fresh.length === 0) return
@@ -1562,6 +1632,7 @@ function bindEvents() {
       if (!(event.detail > 1)) void handleView(id)
     }
     else if (action === 'open-item') void handleOpenItem(id)
+    else if (action === 'pin' && !(event.detail > 1)) togglePin(id)
   })
 
   // A double-click is just a click here, so it should not select a word; dragging still selects.
@@ -1620,7 +1691,7 @@ function bindEvents() {
 }
 
 function boot() {
-  if (!treeEl || !headEl || !warnEl || !footEl || !toastEl) return
+  if (!treeEl || !headEl || !listBarEl || !warnEl || !footEl || !toastEl) return
   // Orca marks its scheme as a class on <html> and reports later changes as events.
   hostScheme = ['light', 'dark'].find((scheme) => document.documentElement.classList.contains(scheme)) || null
   bindEvents()

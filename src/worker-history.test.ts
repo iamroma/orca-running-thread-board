@@ -167,6 +167,32 @@ test('failed reads keep what is known, say so, and are retried later', async () 
   await reader(orca.cli).read().then(() => assert.ok(false, 'a first read cannot fall back'), () => {})
 })
 
+test('a worker of a paired machine without lineage here is no failure and is asked for once; one with lineage is kept', async () => {
+  const server = { name: 'studio' }
+  let remote: object | undefined = server
+  const asked: string[] = []
+  const cli = {
+    async run(command: string, params: any) {
+      if (command === 'workerList') {
+        return { workers: params.terminalState ? [] : ['ctx_far', 'ctx_sent'].map((dispatchId) => finishedWorker({ dispatchId, taskId: dispatchId, server: remote })) }
+      }
+      asked.push(params.taskId)
+      return { dispatch: params.taskId === 'ctx_far' ? { id: 'ctx_far', status: 'completed' } : dispatch({ id: 'ctx_sent', creator_orca_session_id: 'boss' }) }
+    },
+  }
+  const { clock, read } = reader(cli)
+  const first = await read()
+  assert.deepEqual([first.complete, first.warnings, [...first.lineage.keys()]], [true, [], ['ctx_sent']])
+  clock.now += 60_000
+  assert.equal((await read()).complete, true)
+  assert.deepEqual(asked.sort(), ['ctx_far', 'ctx_sent'])
+
+  remote = undefined
+  const local = await reader(cli).read()
+  assert.equal(local.complete, false, 'on this machine it should have been there')
+  assert.ok(local.warnings.some((text) => text.includes('没有返回派发信息')))
+})
+
 test('saved lineage is reused after a restart and survives being lost', async () => {
   const orca = fakeHistory(30, { live: [29] })
   let saved: unknown = null

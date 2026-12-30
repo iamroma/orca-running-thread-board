@@ -63,7 +63,6 @@ test('one observation builds Bot -> session -> worker', () => {
   assert.equal(worker.canView, true)
   assert.deepEqual(snapshot.stats, {
     liveSessions: 1, runningWorkers: 1, queuedWorkers: 0, waiting: 0, waitingExternal: 0,
-    today: { workers: 0, sessions: 0, workerMedianSec: null, partial: false },
   })
 })
 
@@ -203,37 +202,6 @@ test('waiting and queued statuses are preserved and count in stats', () => {
   assert.equal(mustFind(snapshot, 'session:sess-wait').status, 'waiting')
   assert.equal(mustFind(snapshot, 'worker:w-q').startedAt, null)
   assert.equal(mustFind(snapshot, 'worker:w-w').waitNote, '等待你处理：审批')
-})
-
-test('today counts tasks finished since local midnight', () => {
-  const midnight = new Date(2026, 11, 20).getTime()
-  const noon = midnight + DAY / 2
-  const done = (id: string, startedAt: number, finishedAt: number) =>
-    observedWorker(id, { creatorSessionId: 's-today', status: 'done', createdAt: startedAt, startedAt, finishedAt })
-  const observation = (patch: Partial<Parameters<typeof makeObservation>[0]> = {}) => makeObservation({
-    sessions: [
-      observedSession('s-today', { status: 'done', createdAt: 1, activityAt: noon - 1_000 }),
-      observedSession('s-yesterday', { status: 'done', createdAt: 2, activityAt: midnight - 1 }),
-    ],
-    workers: [
-      done('w-yesterday', midnight - 9_000, midnight - 1),
-      done('w-across', midnight - 10_000, midnight), // 10s, finished exactly at midnight
-      done('w-long', noon - 700_000, noon - 100_000), // 600s
-      done('w-unknown', noon - 5_000, noon - 5_000), // no real finish time: counted, not timed
-    ],
-    ...patch,
-  })
-  const sim = simulate()
-  const expected = { workers: 3, sessions: 1, workerMedianSec: 305, partial: false }
-  assert.deepEqual(sim.refresh(observation(), noon).stats.today, expected)
-  assert.equal(simulate().refresh(observation({ complete: false }), noon).stats.today.partial, true)
-  // The next day starts from zero.
-  assert.deepEqual(simulate().refresh(observation(), midnight + DAY).stats.today, {
-    workers: 0, sessions: 0, workerMedianSec: null, partial: false,
-  })
-  // A session that runs again is no longer finished.
-  const resumed = observation({ sessions: [observedSession('s-today', { createdAt: 1, activityAt: noon })] })
-  assert.equal(simulate().refresh(resumed, noon).stats.today.sessions, 0)
 })
 
 test('worker nested under parent worker; missing creator session falls back under pseudo-root', () => {

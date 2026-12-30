@@ -14,7 +14,7 @@ function loadPanel(options: { storedTheme?: unknown; storedLang?: unknown; langu
     addEventListener() {},
   })
   const els: Record<string, ReturnType<typeof makeEl>> = {
-    head: makeEl(), warn: makeEl(), tree: makeEl(), foot: makeEl(), toast: makeEl(),
+    head: makeEl(), 'list-bar': makeEl(), warn: makeEl(), tree: makeEl(), foot: makeEl(), toast: makeEl(),
   }
   const listeners: Record<string, Array<(event: any) => void>> = {}
   const requests: Array<{ name: string; input: any }> = []
@@ -85,13 +85,13 @@ test('工作区只计入真实会话及各层 Worker，并转义路径', () => {
         { kind: 'session', status: 'done' },
       ],
     }
-    subHtml(group)
+    nodeHtml({ id: 'pseudo:x', name: '工作区', ...group })
   `, context)
-  assert.ok(summary.includes('运行中 2 · 等待中 1 · 等你处理 1'))
+  assert.ok(summary.includes('title="工作区\n运行中 2 · 等待中 1 · 等你处理 1"'))
   assert.ok(summary.includes('title="/qa/&lt;case&gt;&amp;"'))
 })
 
-test('Bot 也显示运行中 / 等待中 / 等你处理汇总，零值也保留', () => {
+test('Bot 只占一行，汇总放在名称的悬停提示里', () => {
   const { context } = loadPanel()
   const result = vm.runInContext(`(() => {
     const bot = {
@@ -107,12 +107,12 @@ test('Bot 也显示运行中 / 等待中 / 等你处理汇总，零值也保留'
       id: 'bot:idle', kind: 'bot', name: '空闲 Bot', status: 'done',
       canView: true, children: [{ kind: 'session', status: 'done' }],
     }
-    return { bot: subHtml(bot), idle: subHtml(idle), row: nodeHtml(bot) }
+    return { sub: subHtml(bot) + subHtml(idle), idle: nodeHtml(idle), row: nodeHtml({ ...bot, children: [], counts: count(bot) }) }
   })()`, context)
-  assert.ok((result.bot as string).includes('tag-bot') && (result.bot as string).includes('3 个会话在跑'))
-  assert.ok((result.bot as string).includes('运行中 2 · 等待中 1 · 等你处理 1'))
-  assert.ok((result.idle as string).includes('运行中 0 · 等待中 0 · 等你处理 0'))
-  assert.ok(!(result.idle as string).includes('全部会话已完成'), '已完成 Bot 不再显示 Bot · 全部会话已完成')
+  assert.equal(result.sub, '')
+  assert.ok(!(result.row as string).includes('class="sub"'))
+  assert.ok((result.row as string).includes('title="活跃 Bot\n运行中 2 · 等待中 1 · 等你处理 1"'))
+  assert.ok((result.idle as string).includes('title="空闲 Bot\n运行中 0 · 等待中 0 · 等你处理 0"'))
   assert.ok((result.row as string).includes('data-action="view"'), 'Bot 头像可点')
 })
 
@@ -152,7 +152,7 @@ test('面板首次加载默认全部折叠，点击全部展开按钮才展开',
   assert.ok((result.headExpanded as string).includes('title="全部折叠"'))
 })
 
-test('任务行可聚焦且没有行尾按钮；只有 Bot 头像是按钮', () => {
+test('任务行可聚焦；行里的按钮只有会话的图钉和 Bot 头像', () => {
   const { context } = loadPanel()
   const result = vm.runInContext(`(() => {
     const statuses = ['working', 'waiting', 'waiting_external', 'queued', 'done']
@@ -181,9 +181,11 @@ test('任务行可聚焦且没有行尾按钮；只有 Bot 头像是按钮', () 
 
   for (const status of ['working', 'waiting', 'waiting_external', 'queued', 'done']) {
     const html = result.rendered[status] as string
-    assert.ok(html.includes('tabindex="0"') && !html.includes('<button'), `unexpected button for ${status}`)
+    const buttons = [...html.matchAll(/<button[^>]*data-action="([^"]+)"/g)].map((match) => match[1])
+    assert.ok(html.includes('tabindex="0"') && html.split('<button').length - 1 === buttons.length)
+    assert.deepEqual(buttons, status === 'queued' ? [] : ['pin'], `buttons for ${status}`)
   }
-  assert.ok((result.rendered.working as string).includes(' is-run'), 'working rows must deepen the type tint with is-run')
+  assert.ok((result.rendered.working as string).includes(' is-run'), 'running rows are marked for their secondary text')
   for (const status of ['waiting', 'waiting_external', 'queued', 'done']) {
     assert.ok(!(result.rendered[status] as string).includes('is-run'), `${status} rows must not use the running tint`)
   }
@@ -376,7 +378,7 @@ test('状态统计互不重叠，点击只看该状态，再点一次恢复折�
     const leaf = (id, kind, status, extra) => ({ id, kind, name: id, status, canView: true, children: [], ...extra })
     applySnapshot({
       generatedAt: 1,
-      stats: { today: { workers: 12, sessions: 3, workerMedianSec: 372, partial: false } },
+      stats: {},
       roots: [{
         id: 'bot:a', kind: 'bot', name: 'A', status: 'working', canView: true,
         children: [
@@ -399,7 +401,6 @@ test('状态统计互不重叠，点击只看该状态，再点一次恢复折�
   assert.ok(els.head.innerHTML.includes('会话 1 · Worker 1'), 'running count must be split in the tooltip')
   assert.ok(/data-wait-since="\d+">18m</.test(els.head.innerHTML), 'longest wait must be shown')
   assert.ok(/data-status="waiting_external"[^>]* disabled>/.test(els.head.innerHTML), 'empty tiles are not clickable')
-  assert.ok(els.head.innerHTML.replace(/<\/?span>/g, '').includes('今日完成 Worker 12 · 会话 3 · Worker 耗时中位数 6m'))
 
   const press = (dataset: Record<string, string>) => listeners.click[0]({ target: { closest: () => ({ dataset }) } })
   const shown = () => [...els.tree.innerHTML.matchAll(/data-row="([^"]+)"/g)].map((match) => match[1])
@@ -409,7 +410,7 @@ test('状态统计互不重叠，点击只看该状态，再点一次恢复折�
   assert.deepEqual(shown(), ['bot:a', 's:run', 'w:wait', 's:wait'])
   assert.ok(/data-status="waiting"[^>]*aria-pressed="true"/.test(els.head.innerHTML))
   assert.equal(number('working'), '2', 'tiles always count the whole board')
-  assert.ok(els.tree.innerHTML.includes('运行中 2 · 等待中 0 · 等你处理 2'), 'group summaries ignore the filter')
+  assert.ok(els.tree.innerHTML.includes('运行中 2 · 等待中 0 · 等你处理 2'), '汇总不受筛选影响')
   press({ stub: 'status', status: 'done' })
   assert.deepEqual(shown(), ['done:older', 's:done'], 'finished tasks are listed by time, not as a tree')
   press({ stub: 'status', status: 'working' })
@@ -420,12 +421,12 @@ test('状态统计互不重叠，点击只看该状态，再点一次恢复折�
   assert.equal(collapsed(), before, 'collapse state from before the first filter must come back')
 })
 
-test('筛选中的状态清零后仍可取消；历史不完整时标出下限', () => {
+test('筛选中的状态清零后仍可取消', () => {
   const { context, els } = loadPanel()
   vm.runInContext(`
     const snapshot = (status) => ({
       generatedAt: 1,
-      stats: { today: { workers: 4, sessions: 1, workerMedianSec: null, partial: true } },
+      stats: {},
       roots: [{ id: 's', kind: 'session', name: 'S', status, canView: true, children: [] }],
     })
     applySnapshot(snapshot('waiting'))
@@ -434,8 +435,6 @@ test('筛选中的状态清零后仍可取消；历史不完整时标出下限',
   `, context)
   assert.ok(els.tree.innerHTML.includes('没有等你处理的任务'))
   assert.ok(!/data-status="waiting"[^>]* disabled/.test(els.head.innerHTML))
-  assert.ok(els.head.innerHTML.replace(/<\/?span>/g, '').includes('今日完成 Worker ≥4 · 会话 ≥1'))
-  assert.ok(!els.head.innerHTML.includes('中位数'))
   assert.equal(vm.runInContext('[30e3, 60e3, 3600e3, 3900e3, 90000e3].map(fmtWait).join()', context), '<1m,1m,1h,1h,1d')
 })
 
@@ -666,13 +665,13 @@ test('最近活跃按树展示时间范围内的任务，不分状态，最近�
   const folded = shown()
   const tile = () => els.head!.innerHTML.match(/data-status="recent".*?<\/i>(\d+)<.*?<span class="tile-sub"[^>]*>([^<]+)</)!.slice(1).join()
   assert.equal(tile(), '8,刚刚')
-  assert.ok(!els.head!.innerHTML.includes('p-range'))
+  assert.ok(!els['list-bar']!.innerHTML.includes('p-range'))
 
   press({ stub: 'status', status: 'recent' })
   assert.deepEqual(shown(), ['bot:a', 's:long', 's:20m', 's:wait', 's:quiet', 'w:3h', 'pseudo:workspaces', 'p', 's:5h'],
     '只因 Worker 活跃才出现的会话直接展开，其余会话的 Worker 收起')
   assert.ok(els.tree!.innerHTML.includes(' · 2 个 Worker') && els.tree!.innerHTML.includes(' · 1 个 Worker'))
-  assert.deepEqual([...els.head!.innerHTML.matchAll(/data-range="(\w+)" aria-pressed="(\w+)">([^<]+)</g)].map((match) => match.slice(1).join()),
+  assert.deepEqual([...els['list-bar']!.innerHTML.matchAll(/data-range="(\w+)" aria-pressed="(\w+)">([^<]+)</g)].map((match) => match.slice(1).join()),
     ['hour,false,1 小时', 'today,true,今天', 'yesterday,false,昨天起', 'week,false,7 天'], '默认看今天')
   press({ stub: 'range', range: 'yesterday' })
   press({ toggle: 's:long' })
@@ -744,7 +743,7 @@ test('打开面板即选中「最近」；过了时间的任务自己消失，�
   assert.ok(/data-status="recent"[^>]*aria-pressed="true"/.test(els.head!.innerHTML))
   assert.ok(/data-active-at="\d+">37 分钟前</.test(els.head!.innerHTML))
 
-  assert.ok(els.head!.innerHTML.includes('data-view="activity"') && /data-range="today" aria-pressed="true"/.test(els.head!.innerHTML), '默认是最近活跃 · 今天')
+  assert.ok(els['list-bar']!.innerHTML.includes('data-view="activity"') && /data-range="today" aria-pressed="true"/.test(els['list-bar']!.innerHTML), '默认是最近活跃 · 今天')
   vm.runInContext('clock += 3_600_000; applySnapshot(snapshot)', context)
   assert.deepEqual(rows(), [], '过了零点就不算今天')
   assert.ok(els.tree!.innerHTML.includes('今天没有活动') && els.tree!.innerHTML.includes('更长的时间范围'))
@@ -838,7 +837,7 @@ test('完成后没看过的会话有标记，查看或全部标为已读后消�
   press({ stub: 'seenAll' })
   await settle()
   assert.equal(fresh(), '')
-  assert.ok(!els.tree!.innerHTML.includes('new-dot') && !els.head!.innerHTML.includes('全部标为已读'))
+  assert.ok(!els.tree!.innerHTML.includes('new-dot') && !els['list-bar']!.innerHTML.includes('全部标为已读'))
   vm.runInContext(`applySnapshot(board([leaf('s:later', 'session', 'done', { finishedAt: Date.now() + 5 })]))`, context)
   assert.equal(fresh(), 's:later', '之后完成的仍会标记')
 })
@@ -852,15 +851,15 @@ test('只看未读只列出没看过的，看过一条少一条，看完可关�
   vm.runInContext(`${doneBoard('Date.now()')}; globalThis.board = board; globalThis.leaf = leaf; applySnapshot(board())`, context)
   await vm.runInContext('loadReview()', context)
   press({ stub: 'status', status: 'done' })
-  assert.ok(els.head!.innerHTML.includes('aria-pressed="false"><i></i>只看未读<b>3</b>'))
-  assert.ok(els.head!.innerHTML.includes('共 5 条'))
+  assert.ok(els['list-bar']!.innerHTML.includes('aria-pressed="false"><i></i>只看未读<b>3</b>'))
+  assert.ok(els['list-bar']!.innerHTML.includes('共 5 条'))
 
   els.tree!.scrollTop = 400
   press({ stub: 'unreadOnly' })
   assert.equal(els.tree!.scrollTop, 0)
   assert.deepEqual(shown(), ['done:hour', 'w:orphan', 's:recent', 'done:older', 's:old'], '更早的未读也直接展开')
-  assert.ok(els.head!.innerHTML.includes('aria-pressed="true"><i></i>只看未读<b>3</b>'))
-  assert.ok(els.head!.innerHTML.includes('共 5 条'), '总数不随过滤变化')
+  assert.ok(els['list-bar']!.innerHTML.includes('aria-pressed="true"><i></i>只看未读<b>3</b>'))
+  assert.ok(els['list-bar']!.innerHTML.includes('共 5 条'), '总数不随过滤变化')
 
   press({ action: 'view', id: 's:recent' })
   await settle()
@@ -872,9 +871,9 @@ test('只看未读只列出没看过的，看过一条少一条，看完可关�
   await settle()
   assert.deepEqual(shown(), [])
   assert.ok(els.tree!.innerHTML.includes('已完成的都看过了'))
-  assert.ok(els.head!.innerHTML.includes('data-stub="unreadOnly"') && !els.head!.innerHTML.includes('data-stub="seenAll"'))
+  assert.ok(els['list-bar']!.innerHTML.includes('data-stub="unreadOnly"') && !els['list-bar']!.innerHTML.includes('data-stub="seenAll"'))
   press({ stub: 'unreadOnly' })
-  assert.ok(shown().includes('s:recent') && !els.head!.innerHTML.includes('data-stub="unreadOnly"'))
+  assert.ok(shown().includes('s:recent') && !els['list-bar']!.innerHTML.includes('data-stub="unreadOnly"'))
 
   press({ stub: 'unreadOnly' })
   press({ stub: 'status', status: 'done' })
@@ -1002,7 +1001,7 @@ test('已完成列表里可叠加搜索，只因 Worker 匹配的会话直接展
   assert.deepEqual(shown(), ['done:hour', 's4', 'w5', 's7'])
   assert.ok(els.tree!.innerHTML.includes('匹配 1 个 Worker'))
   assert.equal(search.count.textContent, '2 条')
-  assert.ok(els.head!.innerHTML.includes('共 3 条') && els.head!.innerHTML.includes('只看未读<b>2</b>'))
+  assert.ok(els['list-bar']!.innerHTML.includes('共 3 条') && els['list-bar']!.innerHTML.includes('只看未读<b>2</b>'))
 
   await type('demo')
   assert.deepEqual(shown(), ['done:hour', 's7'])
@@ -1068,13 +1067,13 @@ test('最近打开：从看板点开的任务按树展示，每一层最近打�
     vm.runInContext('Date.now = ((at) => () => at)(Date.now() + 60_000)', context)
   }
   press({ stub: 'status', status: 'recent' })
-  assert.ok(els.head!.innerHTML.includes('data-range="today"'))
+  assert.ok(els['list-bar']!.innerHTML.includes('data-range="today"'))
   press({ stub: 'recentView', view: 'opened' })
-  assert.deepEqual([...els.head!.innerHTML.matchAll(/data-view="\w+"[^>]*>([^<]+)</g)].map((match) => match[1]), ['最近活跃', '最近打开'])
+  assert.deepEqual([...els['list-bar']!.innerHTML.matchAll(/data-view="\w+"[^>]*>([^<]+)</g)].map((match) => match[1]), ['最近活跃', '最近打开'])
   assert.ok(/data-status="recent".*?tile-label">最近</.test(els.head!.innerHTML), '格子不和标签重名')
   assert.deepEqual(shown(), [])
   assert.ok(els.tree!.innerHTML.includes('最近 12 小时没有从看板打开过任务'))
-  assert.ok(!els.head!.innerHTML.includes('p-range'), '最近打开不分时间范围')
+  assert.ok(!els['list-bar']!.innerHTML.includes('p-range'), '最近打开不分时间范围')
 
   await open({ action: 'view', id: 'bot:a' })
   assert.deepEqual(shown(), [], '点 Bot 头像不算打开任务')
@@ -1114,6 +1113,85 @@ test('最近打开：从看板点开的任务按树展示，每一层最近打�
   assert.equal(els.tree!.innerHTML.split('t-open').length - 1, 1, '会话过了时间，只为里面的 Worker 留作层级')
   vm.runInContext('Date.now = ((at) => () => at)(Date.now() + 12 * 3_600_000); applySnapshot(board)', context)
   assert.deepEqual(shown(), [], '过了时间自己消失')
+})
+
+const pinsBoard = `
+  const ago = (hours) => Date.now() - hours * 3_600_000
+  const leaf = (id, kind, status, extra) => ({ id, kind, name: id, status, canView: true, children: [], ...extra })
+  const snapshot = (extra) => ({ generatedAt: 1, stats: {}, roots: [
+    { id: 'bot:a', kind: 'bot', name: '发布助手', status: 'working', canView: true, children: [
+      leaf('session:run', 'session', 'working', { startedAt: ago(1), children: [leaf('worker:1', 'worker', 'working', { startedAt: ago(1) })] }),
+      leaf('session:wait', 'session', 'waiting', { startedAt: ago(2), waitNote: '等你批准 <上线>' }),
+      ...[1, 2, 3, 4].map((n) => leaf('session:' + n, 'session', 'done', { finishedAt: ago(n) })),
+    ] },
+  ], ...extra })
+  globalThis.leaf = leaf; globalThis.snapshot = snapshot; globalThis.ago = ago
+  applySnapshot(snapshot())
+`
+const settlePins = async () => { for (let i = 0; i < 6; i += 1) await settle() }
+
+test('固定会话：在上方单独显示，切换格子和搜索都在，顺序不变，最多 5 个，取消后消失', async () => {
+  const { context, els, saved, press, type, shown } = loadSearchPanel()
+  vm.runInContext(pinsBoard, context)
+  const pinned = () => [...els.head!.innerHTML.matchAll(/class="pin-open"[^>]*data-id="([^"]+)"/g)].map((match) => match[1])
+  assert.ok(!els.head!.innerHTML.includes('p-pins'), '没有固定时不占地方')
+  press({ stub: 'collapseAll' })
+  const tiles = () => [...els.head!.innerHTML.matchAll(/<\/i>(\d+)</g)].map((match) => match[1]).join()
+  const before = [shown(), tiles()]
+  press({ action: 'pin', id: 'session:wait' })
+  press({ action: 'pin', id: 'session:run' })
+  assert.deepEqual(pinned(), ['session:wait', 'session:run'], '按固定的先后')
+  await settlePins()
+  assert.deepEqual(JSON.parse(JSON.stringify(saved['panel.pins.v1'])), [{ id: 'session:wait', name: 'session:wait' }, { id: 'session:run', name: 'session:run' }], '连续点击都保存下来')
+  assert.deepEqual([shown(), tiles()], before, '列表和数字不变')
+  const head = els.head!.innerHTML
+  assert.ok(head.includes('p-pin is-wait') && head.includes('title="发布助手 › session:wait\n等你批准 &lt;上线&gt;"') && head.includes('已等 2h'))
+  assert.equal(els.tree!.innerHTML.split('pin-btn is-on').length - 1, 2, '列表里也有标记')
+
+  press({ stub: 'status', status: 'done' })
+  press({ stub: 'search' })
+  await type('没有这个')
+  assert.deepEqual([shown(), pinned()], [[], ['session:wait', 'session:run']])
+  press({ stub: 'search' })
+
+  for (const n of [1, 2, 3]) press({ action: 'pin', id: `session:${n}` })
+  press({ action: 'pin', id: 'session:4' })
+  assert.equal(pinned().length, 5)
+  assert.ok((els.toast as any).textContent.includes('最多固定 5 个'))
+  press({ action: 'pin', id: 'session:wait' })
+  assert.deepEqual(pinned(), ['session:run', 'session:1', 'session:2', 'session:3'])
+  await settlePins()
+  assert.equal((saved['panel.pins.v1'] as unknown[]).length, 4)
+})
+
+test('固定的会话超过 7 天仍显示并能打开，Orca 里没有了会说明；其他窗口的固定不会被覆盖，保存失败会说明', async () => {
+  const { context, els, saved, requests } = loadPanel()
+  const head = () => els.head!.innerHTML
+  saved['panel.pins.v1'] = [{ id: 'session:old', name: '旧名称' }, { id: 'session:gone', name: '删掉的' }, { id: 'bot:a', name: 'x' }, null]
+  vm.runInContext(pinsBoard, context)
+  await vm.runInContext('syncPins()', context)
+  assert.ok(head().includes('旧名称') && !head().includes('已不在 Orca 中'), '后台还没找过时不下结论')
+  await vm.runInContext('refreshBoard()', context)
+  assert.deepEqual({ ...requests.at(-1)!.input, pinned: [...requests.at(-1)!.input.pinned] }, { pinned: ['session:old', 'session:gone'] })
+  vm.runInContext(`state.review = { since: ago(500), seen: {} }
+    applySnapshot(snapshot({ pinned: [leaf('session:old', 'session', 'done', { name: '新名称', finishedAt: ago(180) })], missing: ['session:gone'] }))`, context)
+  assert.ok(head().includes('新名称') && !head().includes('旧名称'))
+  assert.ok(/p-pin is-gone.*data-id="session:gone"[^>]* disabled.*删掉的.*已不在 Orca 中/.test(head()))
+  assert.ok(!els.tree!.innerHTML.includes('session:old'), '不混进列表')
+  assert.ok(head().includes('new-dot'))
+  await vm.runInContext("handleView('session:old')", context)
+  assert.deepEqual({ ...requests.filter((request) => request.name === 'board.view').at(-1)!.input }, { id: 'session:old' })
+  assert.ok(!head().includes('new-dot'), '打开后算看过')
+
+  saved['panel.pins.v1'] = [{ id: 'session:1', name: '另一个窗口固定的' }]
+  await vm.runInContext("togglePin('session:run'), pinsTask", context)
+  assert.equal((saved['panel.pins.v1'] as Array<{ id: string }>).map((pin) => pin.id).join(), 'session:1,session:run')
+  assert.ok(head().includes('data-id="session:1"'))
+
+  const failing = loadPanel({ storageFails: true })
+  vm.runInContext(pinsBoard, failing.context)
+  await vm.runInContext("togglePin('session:run'), pinsTask", failing.context)
+  assert.ok(failing.els.head!.innerHTML.includes('p-pins') && (failing.els.toast as any).textContent.includes('没能保存'))
 })
 
 test('打开记录：与其他窗口合并、只留最近 50 条、忽略无效内容；打开后又完成的才标未读；失败不记，保存失败会说明', async () => {
@@ -1231,7 +1309,7 @@ test('英文界面各视图不残留中文，用户自己的名称不变，切�
     const now = Date.now()
     const task = (id, status, more) => ({ id, kind: 'session', name: 'T ' + id, status, startedAt: now - 9e6, canView: true, children: [], where: 'Bot 会话', agent: 'claude · opus', ...more })
     applyGetResponse({ ok: false, error: 'Orca CLI 超过 5000ms 未响应', warnings: ['工作区列表 读取失败，使用缓存：Orca CLI 输出过大'], version: '1.0.0', snapshot: {
-      generatedAt: now, stats: { today: { workers: 1, sessions: 2, workerMedianSec: 300, partial: true } }, roots: [
+      generatedAt: now, stats: {}, roots: [
         { id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）', status: 'working', canView: false, children: [
           { id: 'pseudo:workspace:x', kind: 'pseudo', name: '工作区', status: 'working', canView: false, children: [
             task('session:12345678-9', 'working', { name: '会话 12345678', where: 'workspace · 工作区', agent: null, children: [
@@ -1248,10 +1326,12 @@ test('英文界面各视图不残留中文，用户自己的名称不变，切�
         ] },
       ] } })
     state.review = { since: 1, seen: {} }
+    state.pins = [{ id: 'session:w', name: 'x' }, { id: 'session:12345678-9', name: 'x' }, { id: 'session:gone', name: 'Gone' }]
+    state.received.missing = ['session:gone']
     i18n.lang = 'en'
     applyLang()
     const out = {}
-    const add = (name) => { renderAll(); out[name] = headEl.innerHTML + warnEl.innerHTML + treeEl.innerHTML + footEl.innerHTML }
+    const add = (name) => { renderAll(); out[name] = headEl.innerHTML + listBarEl.innerHTML + warnEl.innerHTML + treeEl.innerHTML + footEl.innerHTML }
     for (const filter of [null, 'recent', 'waiting', 'working', 'waiting_external', 'done']) {
       state.filter = filter
       state.collapsed = new Set()
@@ -1275,6 +1355,7 @@ test('英文界面各视图不残留中文，用户自己的名称不变，切�
     const left = html.replaceAll('>中</button>', '').match(/.{0,30}[\u4e00-\u9fff「」（），：；。].{0,30}/)
     assert.equal(left?.[0], undefined, view)
   }
+  assert.ok(views.null!.includes('Pinned 3') && views.null!.includes('No longer in Orca'))
   assert.ok(views.null!.includes('Session 12345678') && views.null!.includes('Direct workspaces (no Bot)'))
   assert.ok(views.null!.includes('>Item #5</button> (3 items)'), 'Item 仍可点')
   assert.ok(views.waiting_external!.includes('title="Item #6 · CI"'))

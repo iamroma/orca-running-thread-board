@@ -115,5 +115,5 @@ function nodeName(node) {
 function localizeSnapshot(snapshot) {
   if (i18n.lang === 'zh') return snapshot
   const visit = (node) => ({ ...node, name: nodeName(node), waitNote: workerText(node.waitNote), children: (node.children || []).map(visit) })
-  return { ...snapshot, roots: (snapshot.roots || []).map(visit) }
+  return { ...snapshot, roots: (snapshot.roots || []).map(visit), pinned: (snapshot.pinned || []).map(visit) }
 }

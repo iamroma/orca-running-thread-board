@@ -6,7 +6,6 @@ import type {
   BoardViewNode,
   NodeKind,
   NodeStatus,
-  TodayStats,
   WaitItemTarget,
 } from './protocol.ts'
 import type { Observation, ObservedSession, ObservedWorker } from './collector.ts'
@@ -50,8 +49,10 @@ export type BoardNode = {
 
 export type Board = {
   nodes: Record<string, BoardNode>
-  /** False when some history could not be read, so finished tasks may be missing. */
-  complete: boolean
+  /** Pinned sessions that are not among `nodes`. Kept apart, so they change neither the tree nor its counts. */
+  pinned: Record<string, BoardNode>
+  /** Pinned node ids that Orca does not know any more. */
+  missing: string[]
 }
 
 type SessionMemory = { createdAt: number; startedAt: number | null; finishedAt: number | null }
@@ -206,12 +207,10 @@ export function buildBoard(
     return id
   }
 
-  const addSession = (sessionId: string, session: ObservedSession | undefined): BoardNode => {
-    const id = `session:${sessionId}`
-    return nodes[id] ??= makeNode({
-      id,
+  const sessionNode = (sessionId: string, session: ObservedSession | undefined): BoardNode => (
+    makeNode({
+      id: `session:${sessionId}`,
       kind: 'session',
-      parentId: ensureRoot(session),
       name: session?.name ?? `会话 ${sessionId.slice(0, 8)}`,
       status: session?.status ?? 'done',
       waitNote: session?.waitNote ?? null,
@@ -227,7 +226,10 @@ export function buildBoard(
       chatId: session?.chatId ?? null,
       worktreeId: session?.worktreeId ?? null,
     })
-  }
+  )
+  const addSession = (sessionId: string, session: ObservedSession | undefined): BoardNode => (
+    nodes[`session:${sessionId}`] ??= { ...sessionNode(sessionId, session), parentId: ensureRoot(session) }
+  )
 
   for (const session of observation.sessions) addSession(session.orcaSessionId, session)
 
@@ -314,8 +316,14 @@ export function buildBoard(
     if (node.status === 'done' && (node.activityAt ?? 0) < cutoff) continue
     for (const ancestor of pathUp(nodes, node.id)) keep.add(ancestor.id)
   }
-  const board: Board = { nodes: {}, complete: observation.complete }
+  const board: Board = { nodes: {}, pinned: {}, missing: [] }
   for (const id of keep) board.nodes[id] = nodes[id]
+  for (const { id, session } of observation.pinned ?? []) {
+    const node = sessionNode(id, session ?? undefined)
+    if (board.nodes[node.id]) continue
+    if (session) board.pinned[node.id] = node
+    else board.missing.push(node.id)
+  }
   for (const id of memory.sessions.keys()) if (!keep.has(id)) memory.sessions.delete(id)
 
   // Roots are derived from their sessions.
@@ -338,36 +346,11 @@ export function buildBoard(
   return board
 }
 
-function median(values: number[]): number | null {
-  if (values.length === 0) return null
-  const sorted = [...values].sort((a, b) => a - b)
-  const middle = Math.floor(sorted.length / 2)
-  return sorted.length % 2 === 1 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2)
-}
-
 /** When a finished node ended. A later session turn this process never saw running only shows up as
  *  newer activity, so a session uses whichever is later. */
 function endedAt(node: BoardNode): number | null {
   if (node.kind !== 'session') return node.finishedAt
   return positive(Math.max(node.finishedAt ?? 0, node.activityAt ?? 0))
-}
-
-function finishedToday(board: Board, now: number): TodayStats {
-  const midnight = new Date(now).setHours(0, 0, 0, 0)
-  const durations: number[] = []
-  let workers = 0
-  let sessions = 0
-  for (const node of Object.values(board.nodes)) {
-    if (node.status !== 'done') continue
-    if ((endedAt(node) ?? 0) < midnight) continue
-    if (node.kind === 'session') sessions += 1
-    else if (node.kind === 'worker') {
-      workers += 1
-      // Without a real finish time the collector falls back to the start, which reads as 0 seconds.
-      if (node.durationSec) durations.push(node.durationSec)
-    }
-  }
-  return { workers, sessions, workerMedianSec: median(durations), partial: !board.complete }
 }
 
 function isWaitingFamily(status: NodeStatus): boolean {
@@ -412,7 +395,6 @@ export function buildSnapshot(board: Board, now: number): BoardSnapshot {
 
   const stats: BoardStats = {
     liveSessions: 0, runningWorkers: 0, queuedWorkers: 0, waiting: 0, waitingExternal: 0,
-    today: finishedToday(board, now),
   }
   const walk = (node: BoardViewNode): void => {
     if (node.kind === 'session' && node.status !== 'done') stats.liveSessions += 1
@@ -426,5 +408,10 @@ export function buildSnapshot(board: Board, now: number): BoardSnapshot {
   }
   for (const root of roots) walk(root)
 
-  return { generatedAt: now, stats, roots }
+  const pinned = Object.values(board.pinned).map(toView)
+  return {
+    generatedAt: now, stats, roots,
+    ...(pinned.length > 0 ? { pinned } : {}),
+    ...(board.missing.length > 0 ? { missing: board.missing } : {}),
+  }
 }

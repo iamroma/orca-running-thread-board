@@ -12,7 +12,7 @@ export function activateWith(orca: OrcaWorkerApi, overrides: WorkerOverrides = {
   const active = createBoardService({ ...overrides, orca })
   service = active
   const version = readPluginVersion()
-  orca.panels.handle('board.get', async () => ({ ...await active.get(), version }))
+  orca.panels.handle('board.get', async (input) => ({ ...await active.get(input), version }))
   orca.panels.handle('board.view', async (input) => active.view(input))
   orca.panels.handle('board.openItem', async (input) => active.openItem(input))
   return active
