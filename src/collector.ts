@@ -8,7 +8,7 @@ import {
   workerIsActive,
   type JsonObject,
 } from './orca-values.ts'
-import type { WaitItemTarget } from './protocol.ts'
+import type { ProjectIcon, WaitItemInfo, WaitItemTarget } from './protocol.ts'
 import {
   createSessionModelReader,
   type SessionModelInfo,
@@ -57,6 +57,8 @@ export type ObservedBot = {
   name: string
   agent: string | null
   homeChatId: string | null
+  /** Raw Orca avatar value (`mascot:J1`, `upload:<hash>` or emoji), when known. */
+  avatar?: string | null
 }
 
 export type ObservedSession = {
@@ -74,13 +76,17 @@ export type ObservedSession = {
   waitNote: string | null
   /** Open item backing waitNote, when the note names a real positive item number. */
   waitItem?: WaitItemTarget | null
+  /** Every open item behind the wait note, in display order, with its title and wait reason. */
+  waitItems?: WaitItemInfo[] | null
   /** When the item behind an external wait began waiting; the session itself went quiet earlier or later. */
   waitingSince?: number | null
+  /** Reasoning effort reported for the session model, when available. */
+  effort?: string | null
   agent: string | null
   model: string | null
   workspace: string | null
   /** Orca 仓库信息，用于把同一项目的不同工作区归到一起。目录工作区不需要这一层。 */
-  project?: { id: string; name: string } | null
+  project?: { id: string; name: string; icon?: ProjectIcon | null } | null
   /** `worktree ps` 返回的实际目录，旧版或暂时缺少工作区记录时为空。 */
   workspacePath?: string | null
   worktreeId: string | null
@@ -220,20 +226,19 @@ export function extractWaitNote(worker: RawWorker, wait?: WaitObservation): stri
   return null
 }
 
-export function agentModelLabel(agent: unknown, model: unknown): string | null {
+export function agentModelLabel(agent: unknown, model: unknown, effort?: unknown): string | null {
   const provider = str(agent)
   const modelName = str(model)
-  if (provider && modelName) return `${provider} · ${modelName}`
-  if (provider) return provider
-  if (modelName) return modelName
-  return null
+  const effortName = str(effort)
+  return [provider, modelName, effortName].filter(Boolean).join(' · ') || null
 }
 
 export function workerAgentLabel(worker: RawWorker, fallback?: string | null): string {
   const provider = worker?.projection?.provider
   const agent = str(provider?.id) ?? str(worker?.agent) ?? str(worker?.agentType) ?? str(fallback)
   const model = str(provider?.model)
-  return agentModelLabel(agent, model) ?? 'agent'
+  const effort = str(provider?.effort) ?? str(provider?.reasoningEffort) ?? str(provider?.thinkingLevel)
+  return agentModelLabel(agent, model, effort) ?? 'agent'
 }
 
 function workspaceNameOfAgent(agent: RawAgent | undefined, worktree: RawWorktree | undefined): string {
@@ -345,6 +350,16 @@ function waitItemTarget(item: NeedsYouItem | null | undefined, fallbackBotId: st
   return { botId, number: item.number }
 }
 
+function waitItemInfos(items: NeedsYouItem[], fallbackBotId: string | null): WaitItemInfo[] {
+  return items.map((item) => ({
+    botId: item.botId ?? fallbackBotId,
+    number: typeof item.number === 'number' && Number.isInteger(item.number) && item.number > 0 ? item.number : null,
+    title: item.title?.trim() || null,
+    waitText: item.waitText?.trim() || null,
+    status: item.status,
+  }))
+}
+
 export function formatWaitingExternalNote(items: NeedsYouItem[] | null | undefined): string {
   if (!items || items.length === 0) return ''
   const first = waitingExternalLeadItem(items)
@@ -377,6 +392,21 @@ function waitingItemOrder(a: NeedsYouItem, b: NeedsYouItem): number {
   const bNum = b.number ?? Number.MAX_SAFE_INTEGER
   if (aNum !== bNum) return aNum - bNum
   return (a.title ?? '').localeCompare(b.title ?? '') || a.chatId.localeCompare(b.chatId)
+}
+
+/** Display order for every open item: older items first, latest last. */
+function waitItemDisplayOrder(a: NeedsYouItem, b: NeedsYouItem): number {
+  const aAt = a.updatedAt ?? a.waitAt
+  const bAt = b.updatedAt ?? b.waitAt
+  const aTime = typeof aAt === 'number' && Number.isFinite(aAt) ? aAt : Number.POSITIVE_INFINITY
+  const bTime = typeof bAt === 'number' && Number.isFinite(bAt) ? bAt : Number.POSITIVE_INFINITY
+  if (aTime !== bTime) return aTime - bTime
+  const aNum = a.number ?? Number.MAX_SAFE_INTEGER
+  const bNum = b.number ?? Number.MAX_SAFE_INTEGER
+  if (aNum !== bNum) return aNum - bNum
+  return (a.title ?? '').localeCompare(b.title ?? '')
+    || a.chatId.localeCompare(b.chatId)
+    || a.status.localeCompare(b.status)
 }
 
 function orderExternalItems(waitingItems: NeedsYouItem[], inProgressItems: NeedsYouItem[]): NeedsYouItem[] {
@@ -564,11 +594,15 @@ export function buildObservation(input: ObservationInput): Observation {
     let status: ObservedSession['status'] = agentWorking ? 'working' : 'done'
     let waitNote: string | null = null
     let waitItem: WaitItemTarget | null = null
+    let waitItems: WaitItemInfo[] | null = null
     let waitingSince: number | null = null
     if (needsYouNote || agentWaiting) {
       status = 'waiting'
       waitNote = needsYouNote || '等待你处理'
-      if (needsYouNote) waitItem = waitItemTarget(need, bot?.id ?? null)
+      if (needsYouNote) {
+        waitItem = waitItemTarget(need, bot?.id ?? null)
+        waitItems = waitItemInfos([...needItems].sort(waitItemDisplayOrder), bot?.id ?? null)
+      }
     } else if (!agentWorking && externalNote) {
       // Done/missing agent with no active work: an open waiting/in_progress
       // item keeps it active as 等待中 instead of letting it fall into done.
@@ -576,11 +610,13 @@ export function buildObservation(input: ObservationInput): Observation {
       waitNote = externalNote
       const lead = waitingExternalLeadItem(externalItems)
       waitItem = waitItemTarget(lead, bot?.id ?? null)
+      waitItems = waitItemInfos([...externalItems].sort(waitItemDisplayOrder), bot?.id ?? null)
       waitingSince = lead?.waitAt ?? null
     }
     const modelInfo = input.sessionModels?.[sessionId]
     const agentName = str(agent?.agent) ?? str(modelInfo?.provider)
     const modelName = str(modelInfo?.model)
+    const effort = str(modelInfo?.effort)
     const agentActivityAt = parseDispatchTime(agent?.updatedAt)
     const chatActivityAt = parseDispatchTime(chat?.lastActivityAt)
     const activityAt = agentActivityAt != null || chatActivityAt != null
@@ -601,9 +637,11 @@ export function buildObservation(input: ObservationInput): Observation {
       status,
       waitNote,
       waitItem,
+      waitItems,
       waitingSince,
       agent: agentName,
       model: modelName,
+      effort,
       workspace,
       project,
       workspacePath: str(worktree?.path),
@@ -692,6 +730,7 @@ export function buildObservation(input: ObservationInput): Observation {
     const assigneeAgent = agentModelLabel(
       (assigneeSessionId ? agents.get(assigneeSessionId)?.agent : null) ?? assigneeRecord?.provider,
       assigneeRecord?.model,
+      assigneeRecord?.effort,
     )
     const assigneeActivityAt = assigneeSessionId
       ? parseDispatchTime(agents.get(assigneeSessionId)?.updatedAt)

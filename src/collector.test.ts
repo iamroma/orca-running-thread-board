@@ -1,6 +1,7 @@
 // Collector normalization tests: pure fixtures, no live Orca dependency.
 import { assert, test } from 'orca/testing'
 import {
+  agentModelLabel,
   buildObservation,
   createLiveCollector,
   formatNeedsYouWaitNote,
@@ -545,10 +546,10 @@ test('live collector queries models only for active sessions and worker creators
   const fakeReader = {
     async get(ids: string[]) {
       modelCalls.push(ids.slice().sort())
-      const out: Record<string, { provider: string | null; model: string | null; createdAt: number | null }> = {}
+      const out: Record<string, { provider: string | null; model: string | null; effort?: string | null; createdAt: number | null }> = {}
       for (const id of ids) {
-        if (id === 'sess-direct-1') out[id] = { provider: 'claude', model: modelValue, createdAt: null }
-        if (id === 'ghost-session') out[id] = { provider: 'pi', model: 'ghost-model', createdAt: null }
+        if (id === 'sess-direct-1') out[id] = { provider: 'claude', model: modelValue, effort: 'high', createdAt: null }
+        if (id === 'ghost-session') out[id] = { provider: 'pi', model: 'ghost-model', effort: 'xhigh', createdAt: null }
       }
       return out
     },
@@ -566,12 +567,23 @@ test('live collector queries models only for active sessions and worker creators
   assert.ok(direct)
   assert.equal(direct.agent, 'claude')
   assert.equal(direct.model, 'model-a')
+  assert.equal(direct.effort, 'high')
+  const directNode = snapshotOf(first, now).roots.flatMap((root) => {
+    const found = []
+    const visit = (node: any) => { if (node.id === 'session:sess-direct-1') found.push(node); for (const child of node.children || []) visit(child) }
+    visit(root)
+    return found
+  })[0]
+  assert.equal(directNode?.agent, 'claude · model-a · high')
+  assert.equal(agentModelLabel('pi', 'm', 'high'), 'pi · m · high')
+  assert.equal(agentModelLabel('pi', null, 'high'), 'pi · high')
   // Assignee sessions are not queried as plain sessions; creator sessions are.
   assert.deepEqual(modelCalls[0], ['ghost-session', 'sess-direct-1'])
   const ghost = first.sessionMeta['ghost-session']
   assert.ok(ghost)
   assert.equal(ghost.agent, 'pi')
   assert.equal(ghost.model, 'ghost-model')
+  assert.equal(ghost.effort, 'xhigh')
   // Active worker assignee still attaches to the worker, not as a plain session.
   assert.ok(!first.sessions.some((session) => session.orcaSessionId === 'assignee-ghost'))
 
@@ -651,6 +663,25 @@ test('needs_you items normalize defensively and format wait notes', () => {
   assert.equal(formatNeedsYouWaitNote([]), '')
 })
 
+test('needs_you items list older items first and the newest last', () => {
+  const observation = buildObservation({
+    now: 3_000_000,
+    bots: [BOT_DEV],
+    chats: CHATS,
+    agents: [agent({ orcaSessionId: 'chat-task-dev', state: 'done', agent: 'pi', worktreeId: 'folder:bot-dev', title: '开发工程师' })],
+    worktrees: WORKTREES,
+    workers: [],
+    botItems: [
+      { status: 'needs_you', botId: 'bot-dev', botName: '开发工程师', number: 331, title: '较新', chatId: 'chat-task-dev', updatedAt: 300 },
+      { status: 'needs_you', botId: 'bot-dev', botName: '开发工程师', number: 332, title: '较老', chatId: 'chat-task-dev', updatedAt: 100 },
+    ],
+  })
+  const session = observation.sessions.find((item) => item.orcaSessionId === 'chat-task-dev')
+  assert.ok(session)
+  assert.equal(session.waitNote, '等你处理 Item #331 等 2 项', 'the summary keeps the leading item')
+  assert.deepEqual(session.waitItems?.map((item) => item.number), [332, 331])
+})
+
 test('needs_you items mark done bot/direct sessions waiting and synthesize missing chats', () => {
   const agents = [
     // Bot chat session whose agent already finished, with an open needs_you item.
@@ -686,6 +717,10 @@ test('needs_you items mark done bot/direct sessions waiting and synthesize missi
   assert.ok(botSession)
   assert.equal(botSession.status, 'waiting')
   assert.equal(botSession.waitNote, '等你处理 Item #218 等 2 项')
+  assert.deepEqual(botSession.waitItems, [
+    { botId: 'bot-dev', number: 218, title: '落地 T04', waitText: null, status: 'needs_you' },
+    { botId: 'bot-dev', number: 219, title: '同会话第二项', waitText: null, status: 'needs_you' },
+  ])
   assert.equal(botSession.botName, '开发工程师')
   assert.equal(botSession.name, '修复登录问题')
 
@@ -693,6 +728,9 @@ test('needs_you items mark done bot/direct sessions waiting and synthesize missi
   assert.ok(direct)
   assert.equal(direct.status, 'waiting')
   assert.equal(direct.waitNote, '等你处理 Item #300')
+  assert.deepEqual(direct.waitItems, [
+    { botId: 'bot-dev', number: 300, title: '直接会话待办', waitText: null, status: 'needs_you' },
+  ])
   assert.equal(direct.isDirect, true)
 
   const working = observation.sessions.find((session) => session.orcaSessionId === 'sess-working')
@@ -717,6 +755,8 @@ test('needs_you items mark done bot/direct sessions waiting and synthesize missi
   assert.ok(botNode)
   assert.equal(botNode.status, 'waiting')
   assert.equal(botNode.waitNote, '等你处理 Item #218 等 2 项')
+  assert.equal(botNode.waitItems?.length, 2)
+  assert.equal(botNode.waitItems?.[1].title, '同会话第二项')
   const ghostNode = devRoot.children.find((child) => child.id === 'session:ghost-chat-400')
   assert.ok(ghostNode)
   assert.equal(ghostNode.status, 'waiting')
@@ -1045,12 +1085,20 @@ test('in_progress items mark done sessions waiting_external, keep active work an
   assert.ok(waitNote.waitNote?.startsWith('等待中 Item #222 · SIT 部署租约被占用'))
   assert.ok(waitNote.waitNote?.includes('等 2 项'))
   assert.deepEqual(waitNote.waitItem, { botId: 'bot-dev', number: 222 })
+  assert.deepEqual(waitNote.waitItems, [
+    { botId: 'bot-dev', number: 222, title: '等待有原因', waitText: 'SIT 部署租约被占用', status: 'waiting' },
+    { botId: 'bot-dev', number: 331, title: '等待项优先', waitText: null, status: 'in_progress' },
+  ])
 
   const waitPlain = observation.sessions.find((session) => session.orcaSessionId === 'chat-wait-plain')
   assert.ok(waitPlain)
   assert.equal(waitPlain.status, 'waiting_external')
   assert.equal(waitPlain.waitNote, '等待中 Item #224 等 2 项')
   assert.deepEqual(waitPlain.waitItem, { botId: 'bot-dev', number: 224 })
+  assert.deepEqual(waitPlain.waitItems, [
+    { botId: 'bot-dev', number: 223, title: '等待无原因', waitText: null, status: 'waiting' },
+    { botId: 'bot-dev', number: 224, title: '无等待原因时取进行中', waitText: null, status: 'in_progress' },
+  ])
 
   assert.ok(!observation.sessions.some((session) => session.orcaSessionId === 'ghost-inprogress-400'))
   assert.ok(!observation.sessions.some((session) => session.orcaSessionId === 'bot-group-member-group-1'))

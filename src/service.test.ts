@@ -379,6 +379,10 @@ test('board.openItem opens the corresponding session and the Orca sidebar item d
       status: 'waiting_external',
       waitNote: '等待中 Item #199 · Batch A–E 已全部装 live',
       waitItem: { botId: 'bot-dev', number: 199 },
+      waitItems: [
+        { botId: 'bot-dev', number: 199, title: '批次回放', waitText: 'Batch A–E 已全部装 live', status: 'waiting' },
+        { botId: 'bot-dev', number: 200, title: '第二批回放', waitText: null, status: 'in_progress' },
+      ],
     })],
   })
   const service = createBoardService({
@@ -402,6 +406,18 @@ test('board.openItem opens the corresponding session and the Orca sidebar item d
     { kind: 'item', params: { botId: 'bot-dev', itemNumber: 199 } },
   ])
 
+  // A second item in the same note opens that item, not just the summary's first one.
+  const second = await service.openItem({ id: 'session:sess-item', botId: 'bot-dev', number: 200 })
+  assert.equal(second.ok, true)
+  assert.ok((second.message ?? '').includes('Item #200'))
+  assert.deepEqual(opener.calls.slice(2), [
+    { kind: 'chat', params: { chatId: 'chat-item', botName: '开发工程师', focus: true } },
+    { kind: 'item', params: { botId: 'bot-dev', itemNumber: 200 } },
+  ])
+  const unlisted = await service.openItem({ id: 'session:sess-item', botId: 'bot-dev', number: 999 })
+  assert.equal(unlisted.ok, false)
+  assert.ok((unlisted.error ?? '').includes('没有可跳转'))
+
   // A node with no item target cannot open an item link.
   const noItem = await service.openItem({ id: 'bot:bot-dev' })
   assert.equal(noItem.ok, false)
@@ -421,6 +437,34 @@ test('board.openItem opens the corresponding session and the Orca sidebar item d
   assert.equal(failed.ok, false)
   assert.ok((failed.error ?? '').includes('打开对应会话失败'))
   assert.ok((failed.error ?? '').includes('打开 Item #199 失败'))
+})
+
+test('board.get attaches configured Orca project icons to project group rows', async () => {
+  const now = 6_800_000
+  const observation = makeObservation({
+    bots: [],
+    sessions: [observedSession('sess-p', {
+      botId: null, botName: null, workspace: 'demo', worktreeId: 'wt-p',
+      project: { id: 'repo-p', name: 'demo-project' },
+    })],
+  })
+  const service = createBoardService({
+    orca: fakeOrca(fakeStorage()),
+    collector: scriptedCollector([observation]),
+    projectIcons: { async icons() { return { 'repo-p': { kind: 'emoji', emoji: '😁' } } } },
+    now: () => now,
+    ttlMs: 0,
+    log: () => {},
+  })
+  try {
+    const answer = await service.get()
+    assert.equal(answer.ok, true)
+    const pseudo = answer.snapshot.roots.find((root) => root.id === 'pseudo:workspaces')
+    const project = pseudo?.children.find((child) => child.id === `pseudo:project:${encodeURIComponent('repo-p')}`)
+    assert.deepEqual(project?.projectIcon, { kind: 'emoji', emoji: '😁' })
+  } finally {
+    service.dispose()
+  }
 })
 
 test('board.view falls back to workspace and returns errors instead of throwing', async () => {

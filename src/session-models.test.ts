@@ -1,6 +1,6 @@
 // Local session provider/model lookup tests against a temporary SQLite DB.
 import { assert, test } from 'orca/testing'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -18,7 +18,7 @@ test('parseSessionRecordJson extracts provider, options.model and createdAt defe
       options: { model: 'easyrouter-agent/deepseek-v4.1-flash', effort: 'high' },
       createdAt: 1797865380276,
     })),
-    { provider: 'pi', model: 'easyrouter-agent/deepseek-v4.1-flash', createdAt: 1797865380276 },
+    { provider: 'pi', model: 'easyrouter-agent/deepseek-v4.1-flash', effort: 'high', createdAt: 1797865380276 },
   )
   assert.deepEqual(
     parseSessionRecordJson(JSON.stringify({ provider: 'opencode' })),
@@ -75,8 +75,8 @@ test('session model reader caches, refreshes after TTL, and survives malformed r
     })
 
     const first = await reader.get(['s-pi', 's-opencode', 's-only-time', 's-bad', 's-missing', 's-pi'])
-    assert.deepEqual(first['s-pi'], { provider: 'pi', model: 'model-a', createdAt: 1797865380276 })
-    assert.deepEqual(first['s-opencode'], { provider: 'opencode', model: null, createdAt: null })
+    assert.deepEqual(first['s-pi'], { provider: 'pi', model: 'model-a', effort: 'high', createdAt: 1797865380276 })
+    assert.deepEqual(first['s-opencode'], { provider: 'opencode', model: null, effort: 'x', createdAt: null })
     assert.deepEqual(first['s-only-time'], { provider: null, model: null, createdAt: 1797865000000 })
     assert.equal(first['s-bad'], undefined)
     assert.equal(first['s-missing'], undefined)
@@ -92,8 +92,8 @@ test('session model reader caches, refreshes after TTL, and survives malformed r
 
     clock += 900
     const cached = await reader.get(['s-pi', 's-opencode'])
-    assert.deepEqual(cached['s-pi'], { provider: 'pi', model: 'model-a', createdAt: 1797865380276 })
-    assert.deepEqual(cached['s-opencode'], { provider: 'opencode', model: null, createdAt: null })
+    assert.deepEqual(cached['s-pi'], { provider: 'pi', model: 'model-a', effort: 'high', createdAt: 1797865380276 })
+    assert.deepEqual(cached['s-opencode'], { provider: 'opencode', model: null, effort: 'x', createdAt: null })
 
     // Past TTL the reader refreshes and sees model/time changes (/model mid-session).
     clock += 200
@@ -111,6 +111,72 @@ test('session model reader caches, refreshes after TTL, and survives malformed r
     reader.close?.()
   } finally {
     cleanup()
+  }
+})
+
+test('session model falls back to the pi transcript when options.model is empty', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rtb-session-transcript-'))
+  const dbPath = join(dir, 'agent-session-domain.db')
+  const transcript = join(dir, 'pi-session.jsonl')
+  const tailTranscript = join(dir, 'pi-session-tail.jsonl')
+  try {
+    writeFileSync(transcript, [
+      JSON.stringify({ type: 'session', version: 3, id: 'pi-1' }),
+      JSON.stringify({ type: 'model_change', provider: 'easyrouter-agent', modelId: 'deepseek-v4.1-flash', timestamp: '2026-12-22T02:54:19.453Z' }),
+      JSON.stringify({ type: 'thinking_level_change', thinkingLevel: 'medium', timestamp: '2026-12-22T02:54:19.453Z' }),
+      JSON.stringify({ type: 'thinking_level_change', thinkingLevel: 'high', timestamp: '2026-12-22T02:54:19.607Z' }),
+      JSON.stringify({ type: 'message', role: 'user', text: 'hi' }),
+    ].join('\n'))
+    // Past the 64KB head: the only model_change / effort is at the tail.
+    writeFileSync(tailTranscript, [
+      JSON.stringify({ type: 'message', text: 'x'.repeat(1000) }),
+      ...Array.from({ length: 80 }, (_, i) => JSON.stringify({ type: 'message', id: i, text: 'y'.repeat(1000) })),
+      JSON.stringify({ type: 'model_change', provider: 'easyrouter-agent', modelId: 'deepseek-v4.1-pro', timestamp: '2026-12-23T02:54:19.453Z' }),
+      JSON.stringify({ type: 'thinking_level_change', thinkingLevel: 'xhigh', timestamp: '2026-12-23T02:54:19.607Z' }),
+    ].join('\n'))
+
+    const db = new DatabaseSync(dbPath)
+    db.exec('CREATE TABLE agent_session_records (session_id TEXT PRIMARY KEY, record_json TEXT NOT NULL)')
+    const insert = db.prepare('INSERT INTO agent_session_records (session_id, record_json) VALUES (?, ?)')
+    const handle = (nativeId: string) => [{ handle: { transport: 'jsonl-rpc', agent: 'pi', nativeId } }]
+    insert.run('s-pi-fallback', JSON.stringify({
+      provider: 'pi', options: {}, createdAt: 1797907997002, providerHandleChain: handle(transcript),
+    }))
+    insert.run('s-pi-direct', JSON.stringify({
+      provider: 'pi', options: { model: 'direct/model', effort: 'low' }, providerHandleChain: handle(transcript),
+    }))
+    insert.run('s-pi-tail', JSON.stringify({
+      provider: 'pi', options: {}, providerHandleChain: handle(tailTranscript),
+    }))
+    insert.run('s-pi-gone', JSON.stringify({
+      provider: 'pi', options: {}, providerHandleChain: handle(join(dir, 'missing.jsonl')),
+    }))
+    db.close()
+
+    const reader = createSessionModelReader({ dbPath, log: () => {} })
+    const found = await reader.get(['s-pi-fallback', 's-pi-direct', 's-pi-tail', 's-pi-gone'])
+    assert.deepEqual(found['s-pi-fallback'], {
+      provider: 'pi',
+      model: 'easyrouter-agent/deepseek-v4.1-flash',
+      effort: 'high',
+      createdAt: 1797907997002,
+    })
+    assert.deepEqual(found['s-pi-direct'], {
+      provider: 'pi',
+      model: 'direct/model',
+      effort: 'low',
+      createdAt: null,
+    }, 'DB options.model / effort stay authoritative')
+    assert.deepEqual(found['s-pi-tail'], {
+      provider: 'pi',
+      model: 'easyrouter-agent/deepseek-v4.1-pro',
+      effort: 'xhigh',
+      createdAt: null,
+    }, 'model_change / thinking_level_change at the tail are found')
+    assert.deepEqual(found['s-pi-gone'], { provider: 'pi', model: null, createdAt: null })
+    reader.close?.()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 

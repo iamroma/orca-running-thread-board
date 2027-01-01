@@ -6,6 +6,8 @@ import type {
   BoardViewNode,
   NodeKind,
   NodeStatus,
+  ProjectIcon,
+  WaitItemInfo,
   WaitItemTarget,
 } from './protocol.ts'
 import type { Observation, ObservedSession, ObservedWorker } from './collector.ts'
@@ -29,6 +31,9 @@ export type BoardNode = {
   status: NodeStatus
   waitNote: string | null
   waitItem: WaitItemTarget | null
+  waitItems: WaitItemInfo[]
+  avatar: string | null
+  projectIcon: ProjectIcon | null
   where: string | null
   agentLabel: string | null
   /** Real task/session creation time used for stable chronological ordering. */
@@ -74,6 +79,9 @@ function makeNode(partial: Partial<BoardNode> & { id: string; kind: NodeKind; na
     status: 'done',
     waitNote: null,
     waitItem: null,
+    waitItems: [],
+    avatar: null,
+    projectIcon: null,
     where: null,
     agentLabel: null,
     createdAt: 0,
@@ -179,7 +187,12 @@ export function buildBoard(
       // 只有一个且与项目同名的工作区沿用原来的紧凑布局，避免连续两行显示同一个名称。
       if (project && (project.name !== name || (projectWorkspaceCounts.get(project.id) ?? 0) > 1)) {
         parentId = `pseudo:project:${encodeURIComponent(project.id)}`
-        nodes[parentId] ??= makeNode({ id: parentId, kind: 'pseudo', parentId: PSEUDO_ROOT_ID, name: project.name })
+        if (!nodes[parentId]) {
+          nodes[parentId] = makeNode({
+            id: parentId, kind: 'pseudo', parentId: PSEUDO_ROOT_ID, name: project.name,
+            projectIcon: project.icon ?? null,
+          })
+        }
       }
       if (groupedDirectWorkspaces || parentId !== PSEUDO_ROOT_ID) {
         const id = `pseudo:workspace:${encodeURIComponent(key)}`
@@ -202,6 +215,7 @@ export function buildBoard(
       const name = meta?.name ?? session.botName ?? `Bot ${session.botId.slice(0, 8)}`
       nodes[id] = makeNode({
         id, kind: 'bot', name, botId: session.botId, botName: name, chatId: meta?.homeChatId ?? session.chatId,
+        avatar: meta?.avatar ?? null,
       })
     }
     return id
@@ -215,8 +229,10 @@ export function buildBoard(
       status: session?.status ?? 'done',
       waitNote: session?.waitNote ?? null,
       waitItem: session?.waitItem ?? null,
+      waitItems: session?.waitItems ?? [],
+      projectIcon: session?.project?.icon ?? null,
       where: session?.where ?? 'workspace · 工作区',
-      agentLabel: session ? agentModelLabel(session.agent, session.model) : null,
+      agentLabel: session ? agentModelLabel(session.agent, session.model, session.effort) : null,
       createdAt: positive(session?.createdAt) ?? 0,
       activityAt: positive(session?.activityAt),
       startedAt: positive(session?.startedAt),
@@ -283,6 +299,7 @@ export function buildBoard(
       node.status = 'working'
       node.waitNote = null
       node.waitItem = null
+      node.waitItems = []
       node.startedAt = null
     }
     const known = memory.sessions.get(node.id)
@@ -381,10 +398,13 @@ export function buildSnapshot(board: Board, now: number): BoardSnapshot {
     }
     if (isWaitingFamily(node.status) && !isRoot) view.activityAt = node.activityAt
     if (isWaitingFamily(node.status) && node.kind === 'session' && node.waitItem) view.waitItem = node.waitItem
+    if (isWaitingFamily(node.status) && !isRoot && node.waitItems.length > 0) view.waitItems = node.waitItems
     if (node.kind === 'bot') {
       view.initial = botInitial(node.name)
       view.avatarColor = botAvatarColor(node.botId ?? node.name)
+      if (node.avatar) view.avatar = node.avatar
     }
+    if (node.projectIcon) view.projectIcon = node.projectIcon
     return view
   }
 

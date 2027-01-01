@@ -16,6 +16,9 @@ const SVG = {
   search: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/></svg>',
   checks: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m1.8 8.6 2.9 2.9 6-6.6M7.9 11.1l.4.4 6-6.6"/></svg>',
   pin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path class="pin-body" d="M5.6 2.2h4.8l-.6 4.1 2.2 2.2v1.3H4V8.5l2.2-2.2-.6-4.1Z"/><path d="M8 9.8V14"/></svg>',
+  flat: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3 4.5h10M3 8h10M3 11.5h10"/></svg>',
+  tree: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3.5h4M4.5 3.5v9h3M9 8h4M4.5 12.5h1"/></svg>',
+  item: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.2 6h5.6M5.2 8.5h5.6M5.2 11h3.4"/></svg>',
   filter: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M2.3 3.2h11.4L9.5 8.1v4.2l-3 1.4V8.1L2.3 3.2Z"/></svg>',
 }
 
@@ -42,6 +45,8 @@ const state = {
   range: 'today',
   /** What 最近 lists: `activity` of the tasks, or those `opened` from this board. */
   recentView: 'activity',
+  /** 最近活跃的布局：`flat` 平铺列表（默认）或 `tree` 树形。 */
+  recentLayout: 'flat',
   /** Task id -> when it was last opened from this board. */
   opened: {},
   /** Sessions kept in view above the list, in the order they were pinned: `{ id, name }`. Shown last pinned first. */
@@ -62,6 +67,7 @@ const state = {
 }
 
 const THEME_KEY = 'panel.theme.v1'
+const avatarCache = new Map()
 const LANG_KEY = 'panel.lang.v1'
 const REVIEW_KEY = 'panel.reviewed.v1'
 const OPENED_KEY = 'panel.opened.v1'
@@ -369,15 +375,20 @@ function isOpenedView() {
   return state.filter === 'recent' && state.recentView === 'opened'
 }
 
+/** 最近活跃默认平铺；切换后也可按原来的树形展示。 */
+function isRecentFlat() {
+  return state.filter === 'recent' && state.recentView === 'activity' && state.recentLayout !== 'tree'
+}
+
 /** When the user last opened a task from this board; 0 if never or too long ago to be listed. */
 function openedAtOf(node) {
   const at = (isTask(node) && state.opened[node.id]) || 0
   return at >= Date.now() - OPENED_SHOW_MS ? at : 0
 }
 
-/** Finished and waiting tasks are listed by time; the other views keep the hierarchy. */
+/** Finished, waiting and flat-recent tasks are listed by time; the other views keep the hierarchy. */
 function isListView() {
-  return state.filter === 'done' || state.filter === 'waiting_external'
+  return state.filter === 'done' || state.filter === 'waiting_external' || isRecentFlat()
 }
 
 /** Views whose rows come and go by themselves, so they have default folds of their own. */
@@ -413,10 +424,30 @@ function doneUnits() {
 function waitUnits() {
   return unitsOf('waiting_external')
     .map((unit) => ({ ...unit, children: [] }))
-    .sort((a, b) => (a.startedAt || Infinity) - (b.startedAt || Infinity) || 0)
+    .sort((a, b) => {
+      const aAt = a.startedAt ?? Number.NEGATIVE_INFINITY
+      const bAt = b.startedAt ?? Number.NEGATIVE_INFINITY
+      if (aAt !== bAt) return bAt - aAt
+      return String(a.id).localeCompare(String(b.id))
+    })
 }
 
-/** The waiting list: longest wait first, so what may have been forgotten comes up on top. */
+/** 最近活跃平铺：时间范围内的任务按最近活动排列，不带 Bot / 项目 / 会话层级。 */
+function recentUnits(search = currentSearch()) {
+  const units = []
+  const visit = (node, trail, origin) => {
+    const names = node.id === 'pseudo:workspaces' ? trail : `${trail}\n${foldText(node.name)}`
+    if (isTask(node) && isRecent(node) && matchesSearch(node, names, search)) {
+      units.push({ ...node, unit: true, origin: origin.join(' › '), children: [] })
+    }
+    const nextOrigin = node.id === 'pseudo:workspaces' ? origin : [...origin, node.name]
+    for (const child of node.children || []) visit(child, names, nextOrigin)
+  }
+  for (const root of state.snapshot.roots || []) visit(root, '', [])
+  return latestFirst(units, activityOf)
+}
+
+/** The waiting list: the latest wait leads, with 1 day first, then 1–3 days, then over 3 days. */
 function waitSections(now = Date.now()) {
   const day = 24 * 3_600_000
   const sections = [
@@ -427,7 +458,7 @@ function waitSections(now = Date.now()) {
   for (const unit of listedUnits()) {
     sections.find((section) => (unit.startedAt || Infinity) <= section.until).children.push(unit)
   }
-  return sections.filter((section) => section.children.length > 0)
+  return sections.filter((section) => section.children.length > 0).reverse()
 }
 
 /** The finished list: newest first, split by how long ago. */
@@ -460,6 +491,7 @@ function isNew(node) {
 function displayedRoots() {
   if (state.filter === 'done') return doneSections()
   if (state.filter === 'waiting_external') return waitSections()
+  if (isRecentFlat()) return listedUnits()
   return shownTree()
 }
 
@@ -473,6 +505,7 @@ function shownTree(search = currentSearch()) {
 
 /** What a list view shows, before any split into sections. */
 function listedUnits(search = currentSearch()) {
+  if (isRecentFlat()) return recentUnits(search)
   const all = state.filter === 'waiting_external' ? waitUnits() : doneUnits()
   const units = state.unreadOnly ? all.filter(isNew) : all
   if (!isSearching(search)) return units
@@ -580,13 +613,92 @@ function badgeHtml(node) {
   return `<i class="badge ${STATUS_DOTS[status]}" ${label}></i>`
 }
 
+async function loadBotAvatar(node, key) {
+  let entry = { status: 'failed' }
+  try {
+    const result = await request('board.botAvatar', { id: node.id })
+    if (result && result.ok && result.kind === 'image' && typeof result.dataUrl === 'string'
+      && result.dataUrl.startsWith('data:image/')) {
+      entry = { status: 'ready', kind: 'image', dataUrl: result.dataUrl }
+    } else if (result && result.ok && result.kind === 'emoji' && typeof result.emoji === 'string' && result.emoji) {
+      entry = { status: 'ready', kind: 'emoji', emoji: result.emoji }
+    }
+  } catch {
+    // Keep the letter initial when the avatar cannot be read.
+  }
+  avatarCache.set(key, entry)
+  if (state.loaded) {
+    renderHead()
+    renderTree()
+  }
+}
+
+/** The Bot's own avatar when it has one, otherwise the letter initial. */
+function botAvatarGlyph(node) {
+  const raw = typeof node.avatar === 'string' ? node.avatar.trim() : ''
+  if (!raw) return { cls: '', html: esc(initialOf(node)) }
+  const key = `${node.id}|${raw}`
+  const entry = avatarCache.get(key)
+  if (!entry) {
+    avatarCache.set(key, { status: 'loading' })
+    void loadBotAvatar(node, key)
+    return { cls: '', html: esc(initialOf(node)) }
+  }
+  if (entry.status === 'ready' && entry.kind === 'image') {
+    return { cls: ' has-image', html: `<img class="avatar-img" src="${esc(entry.dataUrl)}" alt="" draggable="false">` }
+  }
+  if (entry.status === 'ready' && entry.kind === 'emoji') {
+    return { cls: ' has-emoji', html: `<span class="avatar-emoji" aria-hidden="true">${esc(entry.emoji)}</span>` }
+  }
+  return { cls: '', html: esc(initialOf(node)) }
+}
+
+const AGENT_ICONS = {
+  claude: '<svg class="agent-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757"/></svg>',
+  codex: '<svg class="agent-icon" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></svg>',
+  pi: '<svg class="agent-icon" viewBox="0 0 800 800" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M165.29 165.29 H517.36 V400 H400 V517.36 H282.65 V634.72 H165.29 Z M282.65 282.65 V400 H400 V282.65 Z"/><path fill="currentColor" d="M517.36 400 H634.72 V634.72 H517.36 Z"/></svg>',
+  opencode: '<svg class="agent-icon" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M320 224V352H192V224H320Z" fill="currentColor" fill-opacity="0.28"/><path fill-rule="evenodd" clip-rule="evenodd" d="M384 416H128V96H384V416ZM320 160H192V352H320V160Z" fill="currentColor"/></svg>',
+  antigravity: '<img class="agent-icon-img" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAABYlBMVEVHcEw5iPw2i/IziPztaDo3ifeJwGA6iPhkhug3ifjtVEg6ivgujO00h/8wivRztHQ0iftrgdLrhy41ifA0iPs+mMJNrp7rWEgwifjgryrcVmJ4wXDiUlmPeMCGxWK3w0FhprPZVmJato0pktxVjflCqKqjbqeLxWKQeL/opSZBp6z1Uj3Xuy01ifwwiPg1h/87if8wh/wvivRCiv4vi+8zktxNjPsvjek1ltEwj+Q5nMTwV0BDpK9Rg+hZifJ5e8tMq6C7ZHk+h/k2h/nOW2lXsJBAn7mGdrx1vG9dgd1Jh/SebZ3lU07meDlitoKuZo1kfszdWlOgvlBWk69wgttBhe/Ia14/iOTaZ01Cj87gpSxzfbOHdqeVcaxMh9O7uz90loxwiKFah77GelWfrVdToKGSe4uud2+kcIXlky6Sm22+qENyp37Mh0iHq2pfpo6tmVeuh2LSszGJhonJlkKWi3VeO12PAAAALXRSTlMARBro/o/8f/1lxVMt8q79vAf6/cv6i23YVBo4QcePmg6TzuC5S3QaM6re4bufpM1dAAADxklEQVRYhZ2X+T9iURTAXz2VVIQYxowxY4wxM7wShWwVSrIvlchStopR+P/n3O0t3tqcH933/d5zzj339sFxBjE40dOz3dbxwegbI/z09AEE221tsf9STJyC4IEIYh2t83+aTVEAht+t8l+aRPC4TVJoNYfBi4tms3b6+voIhjw2fG1JcAFRq9WwoJxv2wdB7GMrBcgE5e18Pr8fy7ZSxPgBRKVSe35+fmyUy2VsiMU+WU8A85UKCBpIcAKCbDZrOYURkkDlqfpcbSDDyUl+HxmspjB84HQ6nyCq1epbo3F3d0INVlNwyniIO2RYW0OGbkv8kNOZTnd1ddXr9cvLt5e3WzDEicHanRjGfB3zl5cvL7e39/fxeBwMFmvA/E79LwQIrmSGtX0rwzSUTqd3dtYBv7k5PLyCOEOGXWywUEP3MObXAUcCMBSvzs62qMFKDV0if4ji+rpYLIJhaxcbzPlxzK+uLi5ubBz2AS8z7MbXzGepX+L7+gqFAjLsIcM5TsL8Un9T8oVSqbS3t7dSTFGDqYDxCwtzc8DnmCGVOscGs4MckvjC3OzsbC6XWyqVNsFAFLs/zFog7Y/w+RwyLG1Khs9mLZDx8/PRaDSHFZugoAZjvlvOR6Mzvb29x8fHS0s4CWRInf80FIwp+RlqOMaGoxWkMG5Cv5Kfnp5KJpMJ0QCKlHETfsl5wKeQIJkARYYYQGHEj0j8DOGxAAyZDBja25HAqAlj8v0RHgqFiAAZlrHhyGXUAjUPIYiG5XZQGDWhT1F/iPKCMCk3tOs/rXbF/qGQz+9wu12dvDAZDCbCCSRACpuuwE3nj/C8h/3dFhCCwWA4HIlEkMGhK+iU56/4zI0F4Qwx6AogAbw/4t3KJRsxkBzsOrxXxqvOSm5wa9EQDjpAwHeqV11YgAyR7zqCUfEAfFrLAZZCJKJ9kHapgZoHZReLiHi01jmX2AC/doYu0aBdwyi7QSG9LvvENmiterUnQB50GsLaNTjEG6A/6zwzaBXJTlA9AlLYBGYYUa15WAJJfZ7jBphBvcsAK0BvzHB4BWRACtUKK4A34jnOzwzv9/GzBPQvOw67QA3vNvIyPmDMw2ERQTCsPMkA8NPoDdObISl8NAdFCh46gkZHyMImCEQh/7aX8gPmPLxbzCBl20l+RKwUwIpACrFfbsZr31JVeAVqoJfGy34E9F/bd+GhBgEPg53xGs+YXriYAU0NT/PXeUW0w8EM3Zyr9f3lOTg4fqq1+lm4icDHEd7kBmiFF58mz9n40IDL2r8yqiQCvN/+D+aPcPZ+RgT3AAAAAElFTkSuQmCC" alt="" draggable="false">',
+}
+
+function agentIconHtml(node) {
+  const raw = typeof node.agent === 'string' ? node.agent.trim() : ''
+  if (!raw) return ''
+  const provider = raw.split(' · ')[0].trim().toLowerCase()
+  if (!provider || provider === 'agent') return ''
+  const aliases = { opencode2: 'opencode', 'claude-agent-teams': 'claude' }
+  return AGENT_ICONS[aliases[provider] || provider] || ''
+}
+
+function projectIconHtml(node) {
+  const icon = node.projectIcon
+  if (!icon || typeof icon !== 'object') return ''
+  if (icon.kind === 'emoji' && typeof icon.emoji === 'string' && icon.emoji) {
+    return `<span class="project-emoji" aria-hidden="true">${esc(icon.emoji)}</span>`
+  }
+  if (icon.kind === 'image' && typeof icon.dataUrl === 'string' && icon.dataUrl.startsWith('data:image/')) {
+    return `<img class="project-icon-img" src="${esc(icon.dataUrl)}" alt="" draggable="false">`
+  }
+  return ''
+}
+
 /** Clicking a Bot's row folds it, so its avatar is what opens the Bot's chat. */
 function icon(node) {
   let cls = 'ico-worker'
   let glyph = SVG.term
-  if (node.kind === 'bot') { cls = 'avatar'; glyph = esc(initialOf(node)) }
-  else if (node.kind === 'pseudo') { cls = 'ico-pseudo'; glyph = SVG.folder }
-  else if (node.kind === 'session') { cls = 'ico-session'; glyph = SVG.chat }
+  if (node.kind === 'bot') {
+    const avatar = botAvatarGlyph(node)
+    cls = `avatar${avatar.cls}`
+    glyph = avatar.html
+  }
+  else if (node.kind === 'pseudo') {
+    cls = 'ico-pseudo'
+    const projectIcon = projectIconHtml(node)
+    if (projectIcon) { cls += ' has-project-icon'; glyph = projectIcon }
+    else glyph = SVG.folder
+  }
+  else if (node.kind === 'session') { cls = 'ico-session'; glyph = agentIconHtml(node) || SVG.chat }
+  else if (node.kind === 'worker') { cls = 'ico-worker'; glyph = agentIconHtml(node) || SVG.term }
   if (node.status === 'done' && (node.kind === 'session' || node.kind === 'worker')) cls += ' is-muted'
   glyph += badgeHtml(node)
   const type = { bot: 'Bot', session: tr('会话', 'Session'), worker: 'Worker' }[node.kind]
@@ -614,6 +726,43 @@ function waitNoteInnerHtml(node) {
   if (index < 0) return escapedText
   const button = `<button class="wait-item-link" type="button" data-action="open-item" data-id="${esc(node.id)}" title="${tr(`跳转到对应会话并在 Orca 右侧栏打开 ${escapedLabel}`, `Go to its session and open ${escapedLabel} in Orca’s right sidebar`)}">${escapedLabel}</button>`
   return escapedText.slice(0, index) + button + escapedText.slice(index + escapedLabel.length)
+}
+
+function waitItemsOf(node) {
+  return Array.isArray(node.waitItems) ? node.waitItems.filter((item) => item && typeof item === 'object') : []
+}
+
+/** One item as its own child row of the waiting session, clickable as a whole. */
+function waitItemRowHtml(node, item) {
+  const number = typeof item.number === 'number' && Number.isInteger(item.number) && item.number > 0 ? item.number : null
+  const title = typeof item.title === 'string' ? item.title.trim() : ''
+  const waitText = typeof item.waitText === 'string' ? item.waitText.trim() : ''
+  const label = number !== null ? `Item #${number}` : (title ? `「${short(title, 18)}」` : tr('待办', 'item'))
+  const botId = typeof item.botId === 'string' ? item.botId : ''
+  const openable = Boolean(botId) && number !== null
+  const action = openable
+    ? ` data-action="open-item" data-id="${esc(node.id)}" data-item-bot="${esc(botId)}" data-item-number="${number}"`
+    : ''
+  const nameHtml = number !== null && title
+    ? `<span class="item-number">${esc(label)}</span> <span class="item-title">${esc(title)}</span>`
+    : esc(label)
+  const reason = waitText && waitText !== title
+    ? `<div class="sub"><span class="about" title="${esc(waitText)}">${esc(waitText)}</span></div>`
+    : ''
+  const full = [label, number !== null ? title : '', reason ? waitText : ''].filter(Boolean).join(' · ')
+  const rowId = `${node.id}::item:${number !== null ? number : 'x'}`
+  return `<div class="node kind-item" data-id="${esc(rowId)}">` +
+    `<div class="row item-row${openable ? '' : ' is-static'}"${action} tabindex="0"${full ? ` title="${esc(full)}"` : ''}>` +
+      `<span class="ico ico-item" aria-hidden="true">${SVG.item}</span>` +
+      `<div class="label"><div class="line"><div class="name">${nameHtml}</div></div>${reason}</div>` +
+    '</div></div>'
+}
+
+/** All open items under their waiting session, as a child level of the tree. */
+function waitItemsHtml(node) {
+  const items = waitItemsOf(node)
+  if (items.length === 0) return ''
+  return `<div class="item-children" role="group">${items.map((item) => waitItemRowHtml(node, item)).join('')}</div>`
 }
 
 /** Counts of a group; its row is one line, so they are only in the tooltip of its name. */
@@ -646,8 +795,9 @@ function stateHtml(node) {
   return `<span class="state">${listed ? '' : `<span class="status">${statusText(node.status)}</span>`}${time}</span>`
 }
 
-/** Why a task waits, without repeating that it does. */
+/** Why a task waits, without repeating that it does. Items get their own child rows instead. */
 function reasonHtml(node) {
+  if (waitItemsOf(node).length > 0) return ''
   const waitNote = String(node.waitNote || '').replace(/^(等待中|等你处理|等待你处理：?|Waiting on|Needs you:?)\s*/, '')
   return waitNote ? `<div class="reason" title="${esc(waitNote)}">${waitNoteInnerHtml({ ...node, waitNote })}</div>` : ''
 }
@@ -705,12 +855,13 @@ function nodeHtml(node) {
   const kidsHtml = hasKids && !collapsed
     ? `<div class="children" role="group">${kids.map(nodeHtml).join('')}</div>`
     : ''
+  const itemsHtml = waitItemsHtml(node)
 
   return `<div class="${nodeCls}" data-id="${esc(node.id)}"${aria}>` +
     `<div class="${rowCls}" data-row="${esc(node.id)}" tabindex="0">` +
       icon(node) +
       `<div class="label"><div class="line"><div class="name" title="${esc(title)}">${fresh ? `<span class="new-dot" role="img" aria-label="${tr('未读', 'Unread')}" title="${tr('完成后还没看过', 'Not looked at since it was done')}"></span>` : ''}${esc(node.name)}</div>${node.kind === 'session' ? pinButtonHtml(node.id) : ''}${hasKids ? foldHtml(node, collapsed) : ''}</div>${subHtml(node)}</div>` +
-    '</div>' + kidsHtml + '</div>'
+    '</div>' + itemsHtml + kidsHtml + '</div>'
 }
 
 function tileHtml(status, label, value, title, sub) {
@@ -735,11 +886,11 @@ function tilesHtml(stats) {
   const last = lastActivity()
   const active = last > 0 ? `<span class="tile-sub" data-active-at="${last}">${lastActivityText(last)}</span>` : ''
   return `<div class="p-tiles" role="group" aria-label="${tr('任务状态统计', 'Tasks by status')}">` +
-    tileHtml('recent', tr('最近', 'Recent'), recentCount(), tr(`${RANGES[state.range].phrase}有活动的任务，不分状态，正在运行和排队的始终算在内；下方是最近一次活动的时间`, `Tasks active ${RANGES[state.range].phrase}, whatever their status; running and queued ones always count. Below: when anything was last active`), active) +
     tileHtml('waiting', tr('等你处理', 'Needs you'), stats.waiting, tr('需要你回答或批准的会话与 Worker', 'Sessions and Workers that need your answer or approval'), longest) +
     tileHtml('working', tr('运行中', 'Running'), stats.working, tr(`会话 ${stats.workingSessions} · Worker ${stats.workingWorkers}（Worker 在跑时，其所属会话也计入）`, `${plural(stats.workingSessions, 'session')} · ${plural(stats.workingWorkers, 'Worker')} (a session counts while one of its Workers runs)`)) +
     tileHtml('waiting_external', tr('等待中', 'Waiting'), stats.waitingExternal, tr('在等外部条件，不需要你处理', 'Waiting for something external, nothing for you to do')) +
     tileHtml('done', tr('已完成', 'Done'), stats.done, tr('最近 7 天内完成的任务', 'Tasks done in the last 7 days') + (fresh > 0 ? tr(`；其中 ${fresh} 条完成后还没看过`, `; ${fresh} not looked at since`) : ''), unseen) +
+    tileHtml('recent', tr('最近', 'Recent'), recentCount(), tr(`${RANGES[state.range].phrase}有活动的任务，不分状态，正在运行和排队的始终算在内；下方是最近一次活动的时间`, `Tasks active ${RANGES[state.range].phrase}, whatever their status; running and queued ones always count. Below: when anything was last active`), active) +
   '</div>'
 }
 
@@ -793,7 +944,12 @@ function recentBarHtml() {
     return `<button class="${on ? 'is-active' : ''}" type="button" data-stub="recentView" data-view="${view}" title="${RECENT_VIEWS[view].title}" aria-pressed="${on ? 'true' : 'false'}">${RECENT_VIEWS[view].label}</button>`
   })
   const viewsHtml = `<div class="p-views" role="group" aria-label="${tr('最近的内容', 'What to list')}">${views.join('')}</div>`
-  return viewsHtml
+  if (isOpenedView()) return viewsHtml
+  const flat = isRecentFlat()
+  const current = flat ? tr('平铺', 'Flat') : tr('树形', 'Tree')
+  const next = flat ? tr('切换到树形展示', 'Switch to tree view') : tr('切换到平铺展示', 'Switch to flat view')
+  const layout = `<button class="recent-layout${flat ? ' is-active' : ''}" type="button" data-stub="recentLayout" title="${next}" aria-label="${next}" aria-pressed="${flat ? 'true' : 'false'}">${flat ? SVG.flat : SVG.tree}<span>${current}</span></button>`
+  return `<div class="p-recent-bar">${viewsHtml}${layout}</div>`
 }
 
 function themeButtonHtml() {
@@ -811,13 +967,33 @@ function isPinned(id) {
   return state.pins.some((pin) => pin.id === id)
 }
 
-function pinButtonHtml(id, dot = '') {
+function pinButtonHtml(id) {
   const on = isPinned(id)
   const label = on ? tr('取消固定', 'Unpin') : tr('固定到上方', 'Pin to the top')
-  return `<button class="pin-btn${on ? ' is-on' : ''}" type="button" tabindex="${on ? 0 : -1}" data-action="pin" data-id="${esc(id)}" title="${label}" aria-label="${label}" aria-pressed="${on ? 'true' : 'false'}">${dot}${SVG.pin}</button>`
+  return `<button class="pin-btn${on ? ' is-on' : ''}" type="button" tabindex="${on ? 0 : -1}" data-action="pin" data-id="${esc(id)}" title="${label}" aria-label="${label}" aria-pressed="${on ? 'true' : 'false'}">${SVG.pin}</button>`
 }
 
-/** The dot leads, so that one look down the edge tells which one needs the user; hovered, it is the pin. */
+/** A pinned session shows its Bot avatar or project icon where it belongs. */
+function pinOwnerIcon(path, node) {
+  const ancestors = path.slice(0, -1)
+  const bot = ancestors.find((item) => item.kind === 'bot')
+  if (bot) {
+    const avatar = botAvatarGlyph(bot)
+    return `<span class="ico avatar pin-owner${avatar.cls}" aria-hidden="true">${avatar.html}</span>`
+  }
+  const project = [...ancestors].reverse().find((item) => item.kind === 'pseudo' && (item.projectIcon || String(item.id).startsWith('pseudo:project:')))
+  const projectIcon = node?.projectIcon || project?.projectIcon
+  if (projectIcon) {
+    const html = projectIconHtml({ projectIcon })
+    if (html) return `<span class="ico ico-pseudo has-project-icon pin-owner" aria-hidden="true">${html}</span>`
+  }
+  if (project) return `<span class="ico ico-pseudo pin-owner" aria-hidden="true">${SVG.folder}</span>`
+  const pseudo = [...ancestors].reverse().find((item) => item.kind === 'pseudo')
+  if (pseudo) return `<span class="ico ico-pseudo pin-owner" aria-hidden="true">${SVG.folder}</span>`
+  if (node?.kind === 'session') return `<span class="ico ico-session pin-owner" aria-hidden="true">${SVG.chat}</span>`
+  return `<span class="ico ico-pseudo pin-owner" aria-hidden="true">${SVG.folder}</span>`
+}
+
 function pinHtml(pin) {
   const path = findPath(pin.id) || []
   const node = findNode(pin.id)
@@ -829,10 +1005,17 @@ function pinHtml(pin) {
   const from = above[0] || (node && node.from) || ''
   const title = [[...(above.length ? above : [from]), name].filter(Boolean).join(' › '), node ? node.waitNote : '', fresh ? tr('完成后还没看过', 'Not looked at since it was done') : ''].filter(Boolean).join('\n')
   const status = gone ? tr('已不在 Orca 中', 'No longer in Orca') : !node ? '' : fresh ? tr('未读', 'Unread') : statusText(node.status)
-  const dot = `<i class="pin-dot ${node ? (fresh ? 'new' : STATUS_DOTS[node.status] || '') : ''}"></i>`
-  return `<div class="p-pin${gone ? ' is-gone' : ''}">${pinButtonHtml(pin.id, dot)}` +
+  const tone = !node ? (gone ? 'gone' : '') : fresh ? 'new'
+    : ({ working: 'run', waiting: 'wait', blocked: 'wait', waiting_external: 'hold', queued: 'hold', done: 'done' }[node.status] || '')
+  const dot = `<i class="pin-dot ${tone}"></i>`
+  const time = node ? timeHtml(node, true) : ''
+  return `<div class="p-pin${gone ? ' is-gone' : ''}">` +
     `<button class="pin-open" type="button" data-action="view" data-id="${esc(pin.id)}" title="${esc(title)}"${node && canView(node) ? '' : ' disabled'}>` +
-    `<span class="pin-text"><span class="pin-name">${esc(name)}</span><span class="pin-from">${esc(from)}</span></span><span class="pin-status">${status}</span>${node ? timeHtml(node, true) : ''}</button></div>`
+      pinOwnerIcon(path, node) +
+      `<span class="pin-text"><span class="pin-main"><span class="pin-name">${esc(name)}</span><span class="pin-from">${esc(from)}</span></span><span class="pin-state${tone ? ` ${tone}` : ''}">${dot}<span class="pin-status">${status}</span></span><span class="pin-time">${time}</span></span>` +
+    '</button>' +
+    pinButtonHtml(pin.id) +
+    '</div>'
 }
 
 /** In the head, so it stays put whatever tile, search or scroll position the list below has. */
@@ -1201,14 +1384,26 @@ async function handleView(id) {
   }
 }
 
-async function handleOpenItem(id) {
+function openItemFrom(target) {
+  const id = target.dataset.id
+  if (!id) return
+  const number = Number(target.dataset.itemNumber)
+  void handleOpenItem(id, target.dataset.itemBot && Number.isInteger(number) && number > 0
+    ? { botId: target.dataset.itemBot, number }
+    : null)
+}
+
+async function handleOpenItem(id, item) {
   const node = findNode(id)
   if (!node) {
     showToast(workerText('找不到该节点，可能已超过 7 天保留期'))
     return
   }
   try {
-    const result = await request('board.openItem', { id })
+    const input = item && item.botId && Number.isInteger(item.number) && item.number > 0
+      ? { id, botId: item.botId, number: item.number }
+      : { id }
+    const result = await request('board.openItem', input)
     if (result && result.ok) {
       expandAncestors(id)
       markOpened(id)
@@ -1268,6 +1463,12 @@ function chooseRange(range) {
 function chooseRecentView(view) {
   if (!Object.hasOwn(RECENT_VIEWS, view) || view === state.recentView) return
   refilter(() => { state.recentView = view })
+  void saveView()
+}
+
+function toggleRecentLayout() {
+  if (state.filter !== 'recent' || isOpenedView()) return
+  refilter(() => { state.recentLayout = state.recentLayout === 'flat' ? 'tree' : 'flat' })
   void saveView()
 }
 
@@ -1516,6 +1717,7 @@ async function loadView() {
       if (stored.filter === null || Object.hasOwn(STATUS_LABELS, stored.filter)) state.filter = stored.filter
       if (Object.hasOwn(RECENT_VIEWS, stored.recentView)) state.recentView = stored.recentView
       if (Object.hasOwn(RANGES, stored.range)) state.range = stored.range
+      if (stored.recentLayout === 'flat' || stored.recentLayout === 'tree') state.recentLayout = stored.recentLayout
     })
   } catch {
     // Without storage the panel simply opens with today's activity.
@@ -1526,7 +1728,7 @@ async function loadView() {
 async function saveView() {
   viewChosen = true
   try {
-    await window.orca.storage.set(VIEW_KEY, { filter: state.filter, recentView: state.recentView, range: state.range })
+    await window.orca.storage.set(VIEW_KEY, { filter: state.filter, recentView: state.recentView, range: state.range, recentLayout: state.recentLayout })
   } catch (error) {
     showToast(`${tr('已切换，但没能保存：', 'Switched, but not saved: ')}${errText(error)}`)
   }
@@ -1643,6 +1845,10 @@ function bindEvents() {
       chooseRecentView(target.dataset.view)
       return
     }
+    if (target.dataset.stub === 'recentLayout') {
+      toggleRecentLayout()
+      return
+    }
     if (target.dataset.stub === 'seenAll') {
       markAllSeen()
       return
@@ -1662,7 +1868,7 @@ function bindEvents() {
       // The second click of a double-click would open the same thing again.
       if (!(event.detail > 1)) void handleView(id)
     }
-    else if (action === 'open-item') void handleOpenItem(id)
+    else if (action === 'open-item') openItemFrom(target)
     else if (action === 'pin' && !(event.detail > 1)) togglePin(id)
   })
 
@@ -1693,6 +1899,13 @@ function bindEvents() {
       event.preventDefault()
       if (queryEl.value) clearSearch(false)
       else toggleSearch()
+      return
+    }
+    if (event.target && event.target.dataset && event.target.dataset.action === 'open-item') {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        openItemFrom(event.target)
+      }
       return
     }
     if (!event.target || !event.target.dataset || !event.target.dataset.row) return

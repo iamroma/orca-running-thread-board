@@ -9,14 +9,37 @@ export type WaitItemTarget = {
   number: number
 }
 
+/** One open item behind a waiting session, shown in full instead of only the first Item #. */
+export type WaitItemInfo = {
+  botId: string | null
+  number: number | null
+  /** The item's own title, i.e. what it asks the user to do. */
+  title: string | null
+  /** `wait.text` for waiting items; when it waits on something external. */
+  waitText?: string | null
+  /** `needs_you`, `waiting` or `in_progress`. */
+  status?: string | null
+}
+
+/** A project's icon set in Orca: an emoji or an uploaded image (data URL). */
+export type ProjectIcon =
+  | { kind: 'emoji'; emoji: string }
+  | { kind: 'image'; dataUrl: string }
+
 export type BoardViewNode = {
   id: string
   kind: NodeKind
   name: string
   status: NodeStatus
+  /** Raw Orca avatar for Bot nodes (`mascot:J1`, `upload:<hash>` or emoji). */
+  avatar?: string | null
+  /** Icon configured for a project / repository in Orca, on its project group row. */
+  projectIcon?: ProjectIcon | null
   waitNote?: string | null
   /** Open Orca item shown in waitNote (click to open its session and sidebar item). */
   waitItem?: WaitItemTarget | null
+  /** All open items behind a waiting session, with their titles, so none stays hidden. */
+  waitItems?: WaitItemInfo[] | null
   /** 会话的位置说明，或用于区分同名工作区分组的本地路径。 */
   where?: string | null
   /** Session/Worker agent label: `<provider> · <model>`, `<provider>` or `<model>` */
@@ -78,10 +101,19 @@ export type BoardViewResponse = {
 
 export type BoardOpenItemResponse = BoardViewResponse
 
+export type BoardBotAvatarResponse = {
+  ok: boolean
+  kind?: 'image' | 'emoji'
+  dataUrl?: string
+  emoji?: string
+  error?: string
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'board.get': { input?: { pinned?: string[] } | undefined; output: BoardGetResponse }
     'board.view': { input: { id: string }; output: BoardViewResponse }
-    'board.openItem': { input: { id: string }; output: BoardOpenItemResponse }
+    'board.openItem': { input: { id: string; botId?: string; number?: number }; output: BoardOpenItemResponse }
+    'board.botAvatar': { input: { id: string }; output: BoardBotAvatarResponse }
   }
 }

@@ -8,6 +8,8 @@ import {
 } from './board.ts'
 import type { Collector } from './collector.ts'
 import { createLiveCollector } from './collector.ts'
+import { createBotAvatarStore, type BotAvatarStore } from './bot-avatars.ts'
+import { createProjectIconStore, type ProjectIconStore } from './project-icons.ts'
 import { WORKER_CACHE_KEY } from './worker-history.ts'
 import {
   createOrcaCliClient,
@@ -19,10 +21,13 @@ import {
   type OrcaCli,
 } from './orca-cli.ts'
 import type {
+  BoardBotAvatarResponse,
   BoardGetResponse,
   BoardOpenItemResponse,
   BoardSnapshot,
   BoardViewResponse,
+  WaitItemInfo,
+  WaitItemTarget,
 } from './protocol.ts'
 
 export type OrcaHostLike = {
@@ -47,6 +52,8 @@ export type BoardServiceOptions = {
   orca: OrcaHostLike
   collector?: Collector
   opener?: BoardOpener
+  botAvatars?: BotAvatarStore
+  projectIcons?: ProjectIconStore
   cli?: OrcaCli
   now?: () => number
   ttlMs?: number
@@ -57,6 +64,7 @@ export type BoardService = {
   get(input?: unknown): Promise<BoardGetResponse>
   view(input: unknown): Promise<BoardViewResponse>
   openItem(input: unknown): Promise<BoardOpenItemResponse>
+  botAvatar(input: unknown): Promise<BoardBotAvatarResponse>
   dispose(): void
 }
 
@@ -82,6 +90,22 @@ function validId(input: unknown): string | null {
   const trimmed = id.trim()
   if (!trimmed || trimmed.length > 200) return null
   return trimmed
+}
+
+/** A specific item chosen from the note's list, only when the node really lists it. */
+function itemTargetFrom(
+  node: { waitItem: WaitItemTarget | null; waitItems: WaitItemInfo[] },
+  input: unknown,
+): WaitItemTarget | null {
+  const raw = input && typeof input === 'object' ? input as { botId?: unknown; number?: unknown } : {}
+  if (typeof raw.botId === 'string' && raw.botId.length > 0 && raw.botId.length <= 200
+    && typeof raw.number === 'number' && Number.isInteger(raw.number) && raw.number > 0) {
+    const wanted = { botId: raw.botId, number: raw.number }
+    const listed = node.waitItems.some((item) => item.botId === wanted.botId && item.number === wanted.number)
+    const primary = node.waitItem?.botId === wanted.botId && node.waitItem?.number === wanted.number
+    return listed || primary ? wanted : null
+  }
+  return node.waitItem
 }
 
 /** Session ids of the pinned nodes a panel asks for; the panel keeps far fewer than are accepted here. */
@@ -120,6 +144,8 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     },
   })
   const opener: BoardOpener = options.opener ?? cli
+  const botAvatars = options.botAvatars ?? createBotAvatarStore({ log })
+  const projectIcons = options.projectIcons ?? createProjectIconStore({ log })
 
   const memory = createBoardMemory()
   let board: Board = { nodes: {}, pinned: {}, missing: [] }
@@ -136,6 +162,21 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     try {
       for (const [id, at] of pinnedAt) if (now() - at > PINNED_FOR_MS) pinnedAt.delete(id)
       const observation = await collector.collect([...pinnedAt.keys()])
+      try {
+        const [avatars, icons] = await Promise.all([
+          botAvatars.profiles().catch(() => ({} as Record<string, string | null>)),
+          projectIcons.icons().catch(() => ({} as Record<string, never>)),
+        ])
+        for (const bot of observation.bots) bot.avatar = avatars[bot.id] ?? null
+        const sessions = new Set([...observation.sessions, ...Object.values(observation.sessionMeta)])
+        for (const session of sessions) {
+          if (!session.project) continue
+          const icon = icons[session.project.id]
+          if (icon) session.project.icon = icon
+        }
+      } catch {
+        // Avatars and project icons are decorative; the board still works without them.
+      }
       const at = now()
       board = buildBoard(observation, at, memory)
       lastError = null
@@ -322,7 +363,7 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     await ensureBoard()
     const node = board.nodes[id] ?? board.pinned[id]
     if (!node) return { ok: false, error: '找不到该节点，可能已超过 7 天保留期' }
-    const target = node.waitItem
+    const target = itemTargetFrom(node, input)
     if (!target) return { ok: false, error: '该节点没有可跳转的 Item' }
 
     const failures: string[] = []
@@ -364,12 +405,32 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
     }
   }
 
+  async function botAvatar(input: unknown): Promise<BoardBotAvatarResponse> {
+    const id = validId(input)
+    if (!id) return { ok: false }
+    await ensureBoard()
+    const node = board.nodes[id] ?? board.pinned[id]
+    if (!node || node.kind !== 'bot' || !node.botId) return { ok: false }
+    try {
+      const payload = await botAvatars.resolve(node.botId, node.avatar)
+      if (!payload) return { ok: false }
+      return payload.kind === 'image'
+        ? { ok: true, kind: 'image', dataUrl: payload.dataUrl }
+        : { ok: true, kind: 'emoji', emoji: payload.emoji }
+    } catch {
+      return { ok: false }
+    }
+  }
+
   return {
     get,
     view,
     openItem,
+    botAvatar,
     dispose() {
       disposed = true
+      botAvatars.close?.()
+      projectIcons.close?.()
     },
   }
 }

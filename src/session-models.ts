@@ -2,13 +2,15 @@
 // agent-session-domain.db. Node's built-in node:sqlite is used when available;
 // every failure (missing DB/module, busy/locked DB, malformed JSON) is logged
 // once and degrades to agent-only information.
-import { accessSync, constants } from 'node:fs'
+import { accessSync, closeSync, constants, openSync, readSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 export type SessionModelInfo = {
   provider: string | null
   model: string | null
+  /** Reasoning effort / thinking level, when the session record or transcript has one. */
+  effort?: string | null
   /** Real session creation time from record_json.createdAt (epoch ms), when present. */
   createdAt: number | null
 }
@@ -55,12 +57,15 @@ function cleanTimestamp(value: unknown): number | null {
   return null
 }
 
-export function normalizeSessionModelInfo(provider: unknown, model: unknown, createdAt?: unknown): SessionModelInfo | null {
+export function normalizeSessionModelInfo(provider: unknown, model: unknown, createdAt?: unknown, effort?: unknown): SessionModelInfo | null {
   const p = cleanText(provider)
   const m = cleanText(model)
   const c = cleanTimestamp(createdAt)
+  const e = cleanText(effort)
   if (!p && !m && c === null) return null
-  return { provider: p, model: m, createdAt: c }
+  const info: SessionModelInfo = { provider: p, model: m, createdAt: c }
+  if (e) info.effort = e
+  return info
 }
 
 // Parses a raw record_json row (used by tests and as a defensive reference for the
@@ -80,7 +85,9 @@ export function parseSessionRecordJson(recordJson: unknown): SessionModelInfo | 
     : null
   const provider = cleanText(value.provider)
   const model = cleanText(options?.model) ?? cleanText(value.model)
-  return normalizeSessionModelInfo(provider, model, value.createdAt)
+  const effort = cleanText(options?.effort) ?? cleanText(value.effort)
+    ?? cleanText(options?.reasoningEffort) ?? cleanText(options?.thinkingLevel)
+  return normalizeSessionModelInfo(provider, model, value.createdAt, effort)
 }
 
 export function resolveSessionDbPath(
@@ -130,10 +137,141 @@ const QUERY = [
   '  CASE WHEN json_valid(record_json) THEN json_extract(record_json, \'$.provider\') END AS provider,',
   '  CASE WHEN json_valid(record_json) THEN json_extract(record_json, \'$.options.model\') END AS model,',
   '  CASE WHEN json_valid(record_json) THEN json_extract(record_json, \'$.model\') END AS top_model,',
+  '  CASE WHEN json_valid(record_json) THEN json_extract(record_json, \'$.options.effort\') END AS effort,',
+  '  CASE WHEN json_valid(record_json) THEN json_extract(record_json, \'$.effort\') END AS top_effort,',
   '  CASE WHEN json_valid(record_json) THEN json_extract(record_json, \'$.createdAt\') END AS created_at,',
+  '  CASE WHEN json_valid(record_json) THEN json_extract(record_json, \'$.providerHandleChain\') END AS handle_chain,',
   '  json_valid(record_json) AS valid',
   'FROM agent_session_records WHERE session_id = ?',
 ].join('\n')
+
+const TRANSCRIPT_CHUNK_BYTES = 64 * 1024
+
+function combineProviderModel(provider: unknown, model: unknown): string | null {
+  const p = cleanText(provider)
+  const m = cleanText(model)
+  if (!m) return null
+  if (!p || m.includes('/')) return m
+  return `${p}/${m}`
+}
+
+function readRange(fd: number, position: number, length: number): string {
+  const buffer = Buffer.alloc(length)
+  const read = readSync(fd, buffer, 0, length, position)
+  return buffer.toString('utf8', 0, read)
+}
+
+/** Latest `model_change` / `thinking_level_change` lines from the beginning/end of a pi JSONL transcript. */
+function transcriptInfo(path: string): { model: string | null; modelAt: number; effort: string | null; effortAt: number } {
+  const empty = { model: null, modelAt: 0, effort: null, effortAt: 0 }
+  let size: number
+  try {
+    const stat = statSync(path)
+    if (!stat.isFile() || stat.size === 0) return empty
+    size = stat.size
+  } catch {
+    return empty
+  }
+  let fd: number
+  try {
+    fd = openSync(path, 'r')
+  } catch {
+    return empty
+  }
+  let bestModel: { value: string; at: number } | null = null
+  let bestEffort: { value: string; at: number } | null = null
+  try {
+    const headLength = Math.min(TRANSCRIPT_CHUNK_BYTES, size)
+    const chunks: Array<{ text: string; skipFirst: boolean }> = [
+      { text: readRange(fd, 0, headLength), skipFirst: false },
+    ]
+    if (size > headLength) {
+      const tailStart = Math.max(headLength, size - TRANSCRIPT_CHUNK_BYTES)
+      chunks.push({ text: readRange(fd, tailStart, size - tailStart), skipFirst: true })
+    }
+    for (const { text, skipFirst } of chunks) {
+      const lines = text.split('\n')
+      if (skipFirst) lines.shift()
+      for (const line of lines) {
+        if (!line.includes('"model_change"') && !line.includes('"thinking_level_change"')) continue
+        let event: unknown
+        try {
+          event = JSON.parse(line)
+        } catch {
+          continue
+        }
+        if (!event || typeof event !== 'object') continue
+        const value = event as Record<string, unknown>
+        const parsedAt = typeof value.timestamp === 'string' ? Date.parse(value.timestamp) : NaN
+        const at = Number.isFinite(parsedAt) && parsedAt > 0 ? parsedAt : 0
+        if (value.type === 'model_change') {
+          const options = value.options && typeof value.options === 'object'
+            ? value.options as Record<string, unknown>
+            : null
+          const model = combineProviderModel(value.provider, cleanText(value.modelId) ?? cleanText(value.model) ?? cleanText(options?.model))
+          if (model && (!bestModel || at >= bestModel.at)) bestModel = { value: model, at }
+        } else if (value.type === 'thinking_level_change') {
+          const options = value.options && typeof value.options === 'object'
+            ? value.options as Record<string, unknown>
+            : null
+          const effort = cleanText(value.thinkingLevel) ?? cleanText(value.effort) ?? cleanText(value.level)
+            ?? cleanText(value.reasoningEffort) ?? cleanText(options?.effort)
+          if (effort && (!bestEffort || at >= bestEffort.at)) bestEffort = { value: effort, at }
+        }
+      }
+    }
+    return {
+      model: bestModel?.value ?? null,
+      modelAt: bestModel?.at ?? 0,
+      effort: bestEffort?.value ?? null,
+      effortAt: bestEffort?.at ?? 0,
+    }
+  } finally {
+    try {
+      closeSync(fd)
+    } catch {
+      // Ignore close errors; the transcript is only a read-only fallback.
+    }
+  }
+}
+
+/** Some pi records leave `options.model` / `options.effort` empty; their transcript still records both. */
+function transcriptInfoFromHandleChain(raw: unknown): { model: string | null; effort: string | null } {
+  const none = { model: null, effort: null }
+  let chain = raw
+  if (typeof raw === 'string') {
+    try {
+      chain = JSON.parse(raw)
+    } catch {
+      return none
+    }
+  }
+  if (!Array.isArray(chain)) return none
+  const seen = new Set<string>()
+  let bestModel: { model: string; at: number; order: number } | null = null
+  let bestEffort: { effort: string; at: number; order: number } | null = null
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    const entry = chain[i] as { handle?: unknown } | null
+    const handle = entry && typeof entry === 'object' && entry.handle && typeof entry.handle === 'object'
+      ? entry.handle as Record<string, unknown>
+      : null
+    const nativeId = cleanText(handle?.nativeId)
+    if (!nativeId || !nativeId.toLowerCase().endsWith('.jsonl') || seen.has(nativeId)) continue
+    seen.add(nativeId)
+    const found = transcriptInfo(nativeId)
+    if (found.model && (!bestModel || endsLater(found.modelAt, bestModel, i))) {
+      bestModel = { model: found.model, at: found.modelAt, order: i }
+    }
+    if (found.effort && (!bestEffort || endsLater(found.effortAt, bestEffort, i))) {
+      bestEffort = { effort: found.effort, at: found.effortAt, order: i }
+    }
+  }
+  return { model: bestModel?.model ?? null, effort: bestEffort?.effort ?? null }
+}
+
+function endsLater(at: number, best: { at: number; order: number }, order: number): boolean {
+  return at > best.at || (at === best.at && order > best.order)
+}
 
 export function createSessionModelReader(options: SessionModelReaderOptions = {}): SessionModelReader {
   const now = options.now ?? (() => Date.now())
@@ -243,7 +381,14 @@ export function createSessionModelReader(options: SessionModelReaderOptions = {}
           logOnce(`会话记录 JSON 无效，已跳过：${id.slice(0, 8)}…`)
           continue
         }
-        const info = normalizeSessionModelInfo(row.provider, row.model ?? row.top_model, row.created_at)
+        let model = cleanText(row.model) ?? cleanText(row.top_model)
+        let effort = cleanText(row.effort) ?? cleanText(row.top_effort)
+        if (!model || !effort) {
+          const fallback = transcriptInfoFromHandleChain(row.handle_chain)
+          if (!model) model = fallback.model
+          if (!effort) effort = fallback.effort
+        }
+        const info = normalizeSessionModelInfo(row.provider, model, row.created_at, effort)
         if (info) found[id] = info
       }
       return found

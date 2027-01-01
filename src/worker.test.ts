@@ -63,18 +63,31 @@ test('worker registers board handlers and answers get/view through them', async 
     now: () => now,
     ttlMs: 0,
     log: () => {},
+    botAvatars: {
+      async profiles() { return { 'bot-dev': 'mascot:J1' } },
+      async resolve() { return { kind: 'image', dataUrl: 'data:image/svg+xml;base64,PHN2Zy8+' } },
+    },
   })
 
-  assert.deepEqual([...handlers.keys()].sort(), ['board.get', 'board.openItem', 'board.view'])
+  assert.deepEqual([...handlers.keys()].sort(), ['board.botAvatar', 'board.get', 'board.openItem', 'board.view'])
   const get = handlers.get('board.get')!
   const view = handlers.get('board.view')!
   const openItem = handlers.get('board.openItem')!
+  const botAvatar = handlers.get('board.botAvatar')!
 
   const first = await get()
   assert.match(first.version, /^\d+\.\d+\.\d+/)
   assert.equal(first.ok, true)
   assert.equal(first.snapshot.roots.length, 1)
+  assert.equal(first.snapshot.roots[0].avatar, 'mascot:J1')
   assert.equal(first.snapshot.roots[0].children[0].children[0].id, 'worker:w1')
+
+  const avatar = await botAvatar({ id: 'bot:bot-dev' })
+  assert.equal(avatar.ok, true)
+  assert.equal(avatar.kind, 'image')
+  assert.equal(avatar.dataUrl, 'data:image/svg+xml;base64,PHN2Zy8+')
+  const noAvatar = await botAvatar({ id: 'session:sess-1' })
+  assert.equal(noAvatar.ok, false)
 
   const viewed = await view({ id: 'session:sess-1' })
   assert.equal(viewed.ok, true)

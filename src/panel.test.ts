@@ -398,8 +398,8 @@ test('状态统计互不重叠，点击只看该状态，再点一次恢复折�
   const number = (status: string) => els.head.innerHTML
     .match(new RegExp(`data-status="${status}"[^>]*><span class="tile-num"><i></i>(\\d+)<`))?.[1]
   const tiles = [...els.head.innerHTML.matchAll(/data-status="([^"]+)"/g)].map((match) => match[1])
-  assert.deepEqual(tiles, ['recent', 'waiting', 'working', 'waiting_external', 'done'])
-  assert.deepEqual(tiles.map(number), ['5', '2', '2', '0', '1'], '排队中的 Worker 没有自己的格子，但算在「最近」里')
+  assert.deepEqual(tiles, ['waiting', 'working', 'waiting_external', 'done', 'recent'])
+  assert.deepEqual(tiles.map(number), ['2', '2', '0', '1', '5'], '排队中的 Worker 没有自己的格子，但算在「最近」里')
   assert.ok(els.head.innerHTML.includes('会话 1 · Worker 1'), 'running count must be split in the tooltip')
   assert.ok(/data-wait-since="\d+">18m</.test(els.head.innerHTML), 'longest wait must be shown')
   assert.ok(/data-status="waiting_external"[^>]* disabled>/.test(els.head.innerHTML), 'empty tiles are not clickable')
@@ -521,6 +521,69 @@ test('panel links the concrete Item #N in wait notes and opens its session + sid
   assert.ok(!requests.some((r) => r.name === 'board.view'), 'item click must not call board.view')
 })
 
+test('等你处理与等待中列出全部 Item 及内容，点哪一项就打开哪一项', async () => {
+  const { context, els, listeners, requests } = loadPanel()
+  vm.runInContext(`(() => {
+    applySnapshot({
+      generatedAt: 1,
+      stats: { liveSessions: 2, runningWorkers: 0, queuedWorkers: 0, waiting: 1, waitingExternal: 1 },
+      roots: [{ id: 'bot:b', kind: 'bot', name: '进化官', status: 'waiting', canView: true, createdAt: 0, children: [
+        { id: 'session:home', kind: 'session', name: 'Home', status: 'waiting', createdAt: 1, canView: true, children: [],
+          waitNote: '等你处理 Item #331 等 2 项', waitItem: { botId: 'bot:b', number: 331 },
+          waitItems: [
+            { botId: 'bot:b', number: 331, title: '更换 JumpServer 口令，并清理 Skill 里的明文凭据', waitText: null, status: 'needs_you' },
+            { botId: 'bot:b', number: 332, title: '冲刺第 3 批：同名 Skill 处理、密码迁移合并、38 处矛盾说法核实', waitText: null, status: 'needs_you' },
+          ] },
+        { id: 'session:ext', kind: 'session', name: 'External', status: 'waiting_external', createdAt: 2, canView: true, children: [],
+          waitNote: '等待中 Item #222 等 2 项', waitItem: { botId: 'bot:b', number: 222 },
+          waitItems: [
+            { botId: 'bot:b', number: 222, title: '修复登录超时界面 UI 与原版不一致', waitText: 'SIT 部署租约被占用', status: 'waiting' },
+            { botId: 'bot:b', number: 223, title: '同会话第二项等待', waitText: null, status: 'in_progress' },
+          ] },
+      ] }],
+    })
+    state.filter = 'waiting'
+    state.collapsed = new Set()
+    renderAll()
+  })()`, context)
+  const waitingHtml = els.tree!.innerHTML
+  assert.ok(waitingHtml.includes('Item #331') && waitingHtml.includes('更换 JumpServer 口令，并清理 Skill 里的明文凭据'))
+  assert.ok(waitingHtml.includes('Item #332') && waitingHtml.includes('冲刺第 3 批'), '第二个 Item 与内容都要列出')
+  assert.ok(!waitingHtml.includes('等 2 项'), '列出全部后不再只显示摘要')
+  assert.ok(waitingHtml.includes('data-item-bot="bot:b" data-item-number="332"'))
+  assert.ok(waitingHtml.includes('class="item-children"') && (waitingHtml.match(/class="node kind-item"/g) || []).length === 2, '每个 Item 独立一行，作为会话子层级')
+  assert.ok(/class="row item-row" data-action="open-item" data-id="session:home" data-item-bot="bot:b" data-item-number="331"/.test(waitingHtml), '整行可点')
+  assert.ok(!waitingHtml.includes('class="reason"'), '会话行不再重复 Item 摘要')
+
+  const both = vm.runInContext(`(() => {
+    state.collapsed = new Set()
+    const html = nodeHtml({
+      id: 'session:both', kind: 'session', name: 'Both', status: 'waiting', canView: true,
+      waitNote: '等你处理 Item #1 等 2 项', waitItem: { botId: 'bot:b', number: 1 },
+      waitItems: [{ botId: 'bot:b', number: 1, title: '待办项', status: 'needs_you' }],
+      children: [{ id: 'worker:w1', kind: 'worker', name: 'Worker', status: 'working', canView: true, children: [] }],
+    })
+    return [html.indexOf('class="item-children"'), html.indexOf('class="children"')]
+  })()`, context) as number[]
+  assert.ok(both[0] > 0 && both[1] > both[0], '同时有 Item 和 Worker 时 Item 始终排在 Worker 上面')
+
+  vm.runInContext(`state.filter = 'waiting_external'; state.collapsed = new Set(); renderAll()`, context)
+  const externalHtml = els.tree!.innerHTML
+  assert.ok(externalHtml.includes('Item #222') && externalHtml.includes('修复登录超时界面 UI 与原版不一致') && externalHtml.includes('SIT 部署租约被占用'))
+  assert.ok(externalHtml.includes('Item #223') && externalHtml.includes('同会话第二项等待'))
+  assert.ok((externalHtml.match(/class="node kind-item"/g) || []).length === 2, '等待中视图也按子层级列出全部 Item')
+
+  const click = listeners.click?.[0]
+  assert.ok(click, 'click listener missing')
+  const fakeLink = { dataset: { action: 'open-item', id: 'session:home', itemBot: 'bot:b', itemNumber: '332' } }
+  click({ target: { closest: (selector: string) => selector.includes('[data-action]') ? fakeLink : null } })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const open = requests.find((r) => r.name === 'board.openItem')
+  assert.equal(open?.input.id, 'session:home')
+  assert.equal(open?.input.botId, 'bot:b')
+  assert.equal(open?.input.number, 332)
+})
+
 
 // 完成列表的共用数据：时间均相对 at 计算。
 const doneBoard = (at: string) => `
@@ -593,7 +656,7 @@ test('已完成列表默认收起更早和会话内的 Worker，新完成的不�
     'pseudo:workspaces', 'pseudo:project:p', 'pseudo:workspace:x', 's:yesterday', 'pseudo:workspace:folder', 'w:orphan'], '其他视图仍是树')
 })
 
-test('等待中按等了多久分段，最久的在前，写明原因和所属 Bot，可叠加搜索', async () => {
+test('等待中按最新等待在前分段：1天内、1–3天、3天以上，写明原因和所属 Bot，可叠加搜索', async () => {
   const { context, els, press, type, choose, shown, search } = loadSearchPanel()
   vm.runInContext(`
     const wait = (id, hours, extra) => ({ id, kind: 'session', name: id, status: 'waiting_external', canView: true, children: [],
@@ -616,7 +679,7 @@ test('等待中按等了多久分段，最久的在前，写明原因和所属 B
   els.tree!.scrollTop = 400
   press({ stub: 'status', status: 'waiting_external' })
   assert.equal(els.tree!.scrollTop, 0)
-  assert.deepEqual(shown(), ['wait:long', 's:9d', 's:4d', 's:3d', 'wait:days', 's:plain', 'wait:day', 's:hour'], '不带层级，也不带已完成的 Worker')
+  assert.deepEqual(shown(), ['wait:day', 's:hour', 'wait:days', 's:plain', 'wait:long', 's:3d', 's:4d', 's:9d'], '1天内在前，各段内最新的等在前，不带已完成的 Worker')
   const html = els.tree!.innerHTML
   assert.ok(/3 天以上<span class="section-count">3</.test(html))
   assert.ok(html.includes('<div class="reason" title="Item #7 · 等 &lt;租约&gt;"><button class="wait-item-link" type="button" data-action="open-item" data-id="s:9d"'))
@@ -624,13 +687,13 @@ test('等待中按等了多久分段，最久的在前，写明原因和所属 B
   assert.ok(html.includes('>已等 9d') && !html.includes('new-dot') && !html.includes('is-wait'))
 
   press({ toggle: 'wait:long' })
-  assert.deepEqual(shown(), ['wait:long', 'wait:days', 's:plain', 'wait:day', 's:hour'])
+  assert.deepEqual(shown(), ['wait:day', 's:hour', 'wait:days', 's:plain', 'wait:long'])
   vm.runInContext(`applySnapshot(board([wait('s:new', 0)]))`, context)
-  assert.deepEqual(shown(), ['wait:long', 'wait:days', 's:plain', 'wait:day', 's:hour', 's:new'], '新的加在末尾，收起的保持收起')
+  assert.deepEqual(shown(), ['wait:day', 's:new', 's:hour', 'wait:days', 's:plain', 'wait:long'], '最新的等待加在 1 天内的最前，收起的保持收起')
 
   press({ stub: 'search' })
   await type('测试助手')
-  assert.deepEqual(shown(), ['wait:long', 's:9d', 's:3d'], '搜 Bot 名只看它的')
+  assert.deepEqual(shown(), ['wait:long', 's:3d', 's:9d'], '搜 Bot 名只看它的')
   assert.equal(search.count.textContent, '2 条')
   await type('')
   choose('codex')
@@ -646,7 +709,7 @@ const pickRange = (listeners: Record<string, Array<(event: any) => void>>, range
   for (const fn of listeners.change!) fn({ target: { dataset: { stub: 'range' }, value: range } })
 }
 
-test('最近活跃按树展示时间范围内的任务，不分状态，最近活动的在前，Worker 默认收起', async () => {
+test('最近活跃默认平铺展示时间范围内的任务，可按最近活动排序；按钮可切换为树形，Worker 默认收起', async () => {
   const { context, els, press, type, shown, search, listeners } = loadSearchPanel()
   vm.runInContext(`
     Date.now = () => new Date(2026, 0, 10, 12).getTime()
@@ -674,8 +737,14 @@ test('最近活跃按树展示时间范围内的任务，不分状态，最近�
   assert.ok(!els['list-bar']!.innerHTML.includes('p-range'))
 
   press({ stub: 'status', status: 'recent' })
+  assert.deepEqual(shown(), ['s:long', 'w:long', 'w:queue', 's:20m', 'w:20m', 's:wait', 'w:3h', 's:5h'],
+    '默认平铺：只列任务，不带 Bot / 项目层级，正在运行和排队的在最前')
+  assert.ok(els.tree!.innerHTML.includes('unit-origin') && !els.tree!.innerHTML.includes('data-row="bot:a"'))
+  assert.ok(els['list-bar']!.innerHTML.includes('data-stub="recentLayout"') && els['list-bar']!.innerHTML.includes('>平铺</span>'))
+  press({ stub: 'recentLayout' })
+  assert.ok(els['list-bar']!.innerHTML.includes('>树形</span>'))
   assert.deepEqual(shown(), ['bot:a', 's:long', 's:20m', 's:wait', 's:quiet', 'w:3h', 'pseudo:workspaces', 'p', 's:5h'],
-    '只因 Worker 活跃才出现的会话直接展开，其余会话的 Worker 收起')
+    '切换为树形后只因 Worker 活跃才出现的会话直接展开，其余会话的 Worker 收起')
   assert.ok(els.tree!.innerHTML.includes('展开 · 2 个 Worker') && els.tree!.innerHTML.includes('折叠 · 1 个 Worker') && els.tree!.innerHTML.includes('折叠 · 4 个会话'))
   assert.deepEqual([...els['list-bar']!.innerHTML.matchAll(/<option value="(\w+)"( selected)?>([^<]+)</g)].map((match) => match.slice(1).join()),
     ['hour,,1 小时', 'today, selected,今天', 'yesterday,,昨天起', 'week,,7 天'], '默认看今天')
@@ -724,6 +793,7 @@ test('最近活跃里正在运行的排最前，其中最近开始的在前；�
       { id: 'bot:b', kind: 'bot', name: 'B', status: 'working', canView: true, children: [leaf('s:5m', 'session', 'working', 5)] },
     ] })
     state.filter = 'recent'
+    state.recentLayout = 'tree'
     applySnapshot(board())
   `, context)
   assert.deepEqual(rows(), ['bot:b', 's:5m', 'bot:a', 's:30m', 's:90m', 's:done'])
@@ -745,11 +815,17 @@ test('打开面板即选中「最近」；过了时间的任务自己消失，�
     applySnapshot(snapshot)
   `, context)
   const rows = () => [...els.tree!.innerHTML.matchAll(/data-row="([^"]+)"/g)].map((match) => match[1])
-  assert.deepEqual(rows(), ['bot:a', 's'])
+  assert.deepEqual(rows(), ['s'], '默认平铺只列任务')
   assert.ok(/data-status="recent"[^>]*aria-pressed="true"/.test(els.head!.innerHTML))
   assert.ok(/data-active-at="\d+">37 分钟前</.test(els.head!.innerHTML))
+  assert.ok(els['list-bar']!.innerHTML.includes('data-stub="recentLayout"') && els['list-bar']!.innerHTML.includes('>平铺</span>'))
 
   assert.ok(els['list-bar']!.innerHTML.includes('data-view="activity"') && /value="today" selected/.test(els['list-bar']!.innerHTML), '默认是最近活跃 · 今天')
+  press({ stub: 'recentLayout' })
+  assert.deepEqual(rows(), ['bot:a', 's'], '切换为树形')
+  assert.ok(els['list-bar']!.innerHTML.includes('>树形</span>'))
+  press({ stub: 'recentLayout' })
+  assert.deepEqual(rows(), ['s'], '再点切回默认平铺')
   vm.runInContext('clock += 3_600_000; applySnapshot(snapshot)', context)
   assert.deepEqual(rows(), [], '过了零点就不算今天')
   assert.ok(els.tree!.innerHTML.includes('今天没有活动') && els.tree!.innerHTML.includes('更长的时间范围'))
@@ -780,7 +856,7 @@ test('记住上次选的格子、子标签和时间范围：下次打开沿用�
   assert.equal(first.view(), 'recent,activity,today', '第一次打开')
   pickRange(first.listeners, 'week')
   first.press({ stub: 'recentView', view: 'opened' })
-  assert.deepEqual({ ...first.saved['panel.view.v1'] as object }, { filter: 'recent', recentView: 'opened', range: 'week' })
+  assert.deepEqual({ ...first.saved['panel.view.v1'] as object }, { filter: 'recent', recentView: 'opened', range: 'week', recentLayout: 'flat' })
   assert.equal((await reopen(first.saved['panel.view.v1'])).view(), 'recent,opened,week')
 
   first.press({ stub: 'status', status: 'working' })
@@ -1145,7 +1221,7 @@ test('最近打开：从看板点开的任务按树展示，每一层最近打�
   assert.ok(els.tree!.innerHTML.includes('当前只在「最近打开」里找'))
   press({ stub: 'search' })
   press({ stub: 'recentView', view: 'activity' })
-  assert.ok(shown().includes('bot:a') && !els.tree!.innerHTML.includes('t-open'))
+  assert.ok(shown().includes('s:run') && !els.tree!.innerHTML.includes('t-open'), '最近活跃默认平铺')
 
   press({ stub: 'recentView', view: 'opened' })
   vm.runInContext(`state.opened = { 's:run': Date.now() - 12 * 3_600_000 + 60_000, 'w:1': Date.now() - 3_600_000, 's:item': Date.now() - 12 * 3_600_000 - 60_000 }; applySnapshot(board)`, context)
@@ -1187,7 +1263,10 @@ test('固定会话：在上方单独显示，切换格子和搜索都在，最�
   assert.deepEqual(JSON.parse(JSON.stringify(saved['panel.pins.v1'])), [{ id: 'session:wait', name: 'session:wait' }, { id: 'session:run', name: 'session:run' }], '连续点击都保存下来')
   assert.deepEqual([shown(), tiles()], before, '列表和数字不变')
   const head = els.head!.innerHTML
-  assert.ok(!head.includes('p-pin is-wait') && head.includes('title="发布助手 › session:wait\n等你批准 &lt;上线&gt;"') && />等你处理<\/span><span class="time t-waited"[^>]*>2h 0m</.test(head))
+  assert.ok(!head.includes('p-pin is-wait') && head.includes('title="发布助手 › session:wait\n等你批准 &lt;上线&gt;"') && />等你处理<\/span>.*<span class="time t-waited"[^>]*>2h 0m</.test(head))
+  assert.ok(head.includes('class="pin-state ') && head.includes('<span class="pin-time">'), '状态与时间各自成列对齐')
+  assert.ok(head.includes('<span class="pin-state wait"><i class="pin-dot wait"></i><span class="pin-status">等你处理</span>'), '状态圆点与文字在一起并按状态着色')
+  assert.ok(head.includes('<span class="pin-state run"><i class="pin-dot run"></i><span class="pin-status">运行中</span>'), '运行中使用蓝色状态')
   assert.ok(head.includes('<i class="pin-dot wait"></i>') && head.includes('<i class="pin-dot run"></i>') && head.includes('<span class="pin-from">发布助手</span>'))
   assert.equal(els.tree!.innerHTML.split('pin-btn is-on').length - 1, 2, '列表里也有标记')
 
@@ -1206,6 +1285,41 @@ test('固定会话：在上方单独显示，切换格子和搜索都在，最�
   await settlePins()
   assert.equal((saved['panel.pins.v1'] as unknown[]).length, 9)
   assert.ok(els['list-bar']!.innerHTML.includes('>任务列表<'))
+})
+
+test('固定区域显示 Bot 头像和项目图标，取消固定按钮在最右边', async () => {
+  const { context, els, requests } = loadPanel()
+  context.window.orca.plugin.request = async (name: string, input: any) => {
+    requests.push({ name, input })
+    if (name === 'board.botAvatar' && input.id === 'bot:a') {
+      return { ok: true, kind: 'image', dataUrl: 'data:image/svg+xml;base64,PHN2Zy8+' }
+    }
+    return { ok: true }
+  }
+  vm.runInContext(`
+    state.pins = [{ id: 'session:b', name: 'b' }, { id: 'session:p', name: 'p' }]
+    applySnapshot({ generatedAt: 1, stats: {}, roots: [
+      { id: 'bot:a', kind: 'bot', name: '交付', avatar: 'mascot:J1', status: 'working', canView: true, children: [
+        { id: 'session:b', kind: 'session', name: 'Bot 会话', status: 'working', canView: true, children: [] },
+      ] },
+      { id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）', status: 'working', canView: false, children: [
+        { id: 'pseudo:project:p1', kind: 'pseudo', name: '项目一', projectIcon: { kind: 'emoji', emoji: '😁' }, status: 'working', canView: false, children: [
+          { id: 'pseudo:workspace:w1', kind: 'pseudo', name: 'ws', status: 'working', canView: false, children: [
+            { id: 'session:p', kind: 'session', name: '项目会话', status: 'done', finishedAt: Date.now(), canView: true, children: [] },
+          ] },
+        ] },
+      ] },
+    ] })
+  `, context)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const head = els.head!.innerHTML
+  assert.ok(head.includes('<img class="avatar-img" src="data:image/svg+xml;base64,PHN2Zy8+"'), '固定区显示 Bot 头像')
+  assert.ok(head.includes('class="project-emoji"') && head.includes('😁'), '固定区显示项目图标')
+  const blocks = [...head.matchAll(/<div class="p-pin[" ][^>]*>([\s\S]*?)<\/div>/g)].map((match) => match[1])
+  assert.equal(blocks.length, 2)
+  for (const block of blocks) {
+    assert.ok(block.lastIndexOf('pin-open') >= 0 && block.lastIndexOf('pin-btn') > block.lastIndexOf('pin-open'), '取消固定按钮放在最右边')
+  }
 })
 
 test('固定的会话超过 7 天仍显示并能打开，Orca 里没有了会说明；其他窗口的固定不会被覆盖，保存失败会说明', async () => {
@@ -1344,6 +1458,72 @@ test('没选过语言时跟随系统首选语言，选过的始终优先', async
   assert.deepEqual(await open({ language: 'en-US', storedLang: 'zh' }), ['zh', false])
   assert.deepEqual(await open({ language: 'zh-CN', storedLang: 'en' }), ['en', true])
   assert.deepEqual(await open({ language: 'en-US', storedLang: 'fr' }), ['en', true])
+})
+
+test('会话、Worker 显示对应 agent/provider 图标，项目分组显示 Orca 项目图标', () => {
+  const { context } = loadPanel()
+  const result = vm.runInContext(`(() => {
+    const leaf = (id, kind, extra) => ({ id, kind, name: id, status: 'working', children: [], canView: true, ...extra })
+    return {
+      pi: nodeHtml(leaf('session:a', 'session', { agent: 'pi · easyrouter-agent/deepseek-v4.1-flash · high' })),
+      claude: nodeHtml(leaf('session:b', 'session', { agent: 'claude · claude-opus-5-5' })),
+      codex: nodeHtml(leaf('worker:c', 'worker', { agent: 'codex · gpt-6' })),
+      opencode: nodeHtml(leaf('session:d', 'session', { agent: 'opencode2' })),
+      antigravity: nodeHtml(leaf('session:e', 'session', { agent: 'antigravity' })),
+      unknown: nodeHtml(leaf('worker:f', 'worker', { agent: 'custom-agent' })),
+      projectEmoji: nodeHtml({ id: 'pseudo:project:x', kind: 'pseudo', name: 'proj', status: 'working', canView: false, children: [], projectIcon: { kind: 'emoji', emoji: '😁' } }),
+      projectImage: nodeHtml({ id: 'pseudo:project:y', kind: 'pseudo', name: 'proj2', status: 'working', canView: false, children: [], projectIcon: { kind: 'image', dataUrl: 'data:image/png;base64,AAAA' } }),
+      projectPlain: nodeHtml({ id: 'pseudo:project:z', kind: 'pseudo', name: 'proj3', status: 'working', canView: false, children: [] }),
+    }
+  })()`, context) as Record<string, string>
+  assert.ok(result.pi.includes('class="agent-icon"') && result.pi.includes('viewBox="0 0 800 800"'), 'pi 使用 pi 图标')
+  assert.ok(result.claude.includes('fill="#D97757"'), 'claude 使用 Claude 图标')
+  assert.ok(result.codex.includes('class="agent-icon"') && result.codex.includes('fill="currentColor"'), 'Worker 也按 codex 显示')
+  assert.ok(result.opencode.includes('viewBox="0 0 512 512"'), 'opencode2 映射到 opencode 图标')
+  assert.ok(result.antigravity.includes('class="agent-icon-img"') && result.antigravity.includes('data:image/png;base64,'))
+  assert.ok(!result.unknown.includes('class="agent-icon"') && result.unknown.includes('ico-worker" title="Worker"'), '未知 agent 保留类型图标')
+  assert.ok(result.projectEmoji.includes('class="project-emoji"') && result.projectEmoji.includes('😁'))
+  assert.ok(result.projectImage.includes('class="project-icon-img"') && result.projectImage.includes('data:image/png;base64,AAAA'))
+  assert.ok(result.projectEmoji.includes('has-project-icon') && result.projectImage.includes('has-project-icon'))
+  assert.ok(result.projectPlain.includes('class="ico ico-pseudo"') && result.projectPlain.includes('<svg'), '无项目图标时保留文件夹图标')
+})
+
+test('Bot 图标展示对应头像，读取失败时退回首字', async () => {
+  const { context, els, requests } = loadPanel()
+  context.window.orca.plugin.request = async (name: string, input: any) => {
+    requests.push({ name, input })
+    if (name === 'board.botAvatar' && input.id === 'bot:b') {
+      return { ok: true, kind: 'image', dataUrl: 'data:image/svg+xml;base64,PHN2Zy8+' }
+    }
+    if (name === 'board.botAvatar' && input.id === 'bot:emoji') {
+      return { ok: true, kind: 'emoji', emoji: '🐳' }
+    }
+    return { ok: false }
+  }
+  vm.runInContext(`applySnapshot({ generatedAt: 1, stats: {}, roots: [
+    { id: 'bot:b', kind: 'bot', name: '交付', avatar: 'mascot:J1', status: 'working', canView: true, children: [] },
+    { id: 'bot:emoji', kind: 'bot', name: '表情', avatar: '🐳', status: 'working', canView: true, children: [] },
+    { id: 'bot:plain', kind: 'bot', name: '普通', status: 'working', canView: true, children: [] },
+    { id: 'bot:bad', kind: 'bot', name: '失败', avatar: 'mascot:Z9', status: 'working', canView: true, children: [] },
+  ] })`, context)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const html = els.tree!.innerHTML
+  assert.ok(html.includes('<img class="avatar-img" src="data:image/svg+xml;base64,PHN2Zy8+"'), 'Bot 显示自己的头像图片')
+  assert.ok(html.includes('class="avatar-emoji"') && html.includes('🐳'), 'emoji 头像原样显示')
+  assert.ok(html.includes('>普<') && html.includes('>失<'), '没有头像或读取失败时显示首字')
+  assert.ok(requests.some((r) => r.name === 'board.botAvatar' && r.input.id === 'bot:b'))
+  assert.ok(requests.some((r) => r.name === 'board.botAvatar' && r.input.id === 'bot:bad'))
+  assert.ok(!requests.some((r) => r.name === 'board.botAvatar' && r.input.id === 'bot:plain'))
+})
+
+test('会话模型读取结果展示 agent、model 与 effort', () => {
+  const { context } = loadPanel()
+  const html = vm.runInContext(`nodeHtml({
+    id: 'session:m', kind: 'session', name: '任务', status: 'waiting',
+    agent: 'pi · easyrouter-agent/deepseek-v4.1-flash · high', where: 'Bot 会话',
+    canView: true, children: [],
+  })`, context)
+  assert.ok(html.includes('<span class="agent-model">pi · easyrouter-agent/deepseek-v4.1-flash · high</span>'))
 })
 
 test('英文界面各视图不残留中文，用户自己的名称不变，切换即时生效', async () => {

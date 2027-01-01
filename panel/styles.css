@@ -10,8 +10,8 @@
   --rtb-muted-bg: var(--orca-muted, #121c31);
   --rtb-accent: var(--orca-accent, #172033);
   --rtb-accent-fg: var(--orca-accent-foreground, #e8eefb);
-  /* In the list a filled row means one thing: it waits for the user. Blue is a running task's dot and label.
-     The types only tint their small icons: Bot violet, Session teal, Worker magenta. */
+  /* Blue is a running task's dot and label. The types only tint their small icons:
+     Bot violet, Session teal, Worker magenta. */
   --rtb-type-bot: #7c3aed;
   --rtb-type-session: #0d9488;
   --rtb-type-worker: #be3f8a;
@@ -218,30 +218,28 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
 .pins-rows { display: flex; flex-direction: column; gap: 2px; max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; }
 .block-title { padding: 0 2px; font-size: 10.5px; font-weight: 600; color: var(--rtb-muted-strong); font-variant-numeric: tabular-nums; }
 .block-title b { margin-left: 2px; font-weight: 500; color: var(--rtb-muted); }
-.p-pin { flex: 0 0 28px; display: flex; align-items: center; gap: 5px; padding: 0 6px 0 2px; border-radius: 7px; transition: background .12s ease; }
+.p-pin { flex: 0 0 28px; display: flex; align-items: center; gap: 2px; padding: 0 2px; border-radius: 8px; transition: background .12s ease; }
 .p-pin:hover { background: color-mix(in srgb, var(--rtb-fg) 7%, transparent); }
 /* All of them look alike, as they are chosen by the user; only the dot takes the colour of the status, so
    that a change is noticed. What is still going on has a halo. */
-.pin-dot { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--rtb-muted) 55%, transparent); }
+.pin-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--rtb-muted) 55%, transparent); }
 .pin-dot.run, .badge.run { background: var(--rtb-run); }
 .pin-dot.wait, .badge.wait { background: var(--rtb-wait); }
 .pin-dot.run { box-shadow: 0 0 0 3px color-mix(in srgb, var(--rtb-run) 16%, transparent); }
 .pin-dot.wait { box-shadow: 0 0 0 3px color-mix(in srgb, var(--rtb-wait) 20%, transparent); }
 .pin-dot.hold { background: transparent; box-shadow: inset 0 0 0 1.5px var(--rtb-muted); }
+.pin-dot.done { background: color-mix(in srgb, var(--rtb-muted) 65%, transparent); }
 .pin-dot.new { background: var(--rtb-fg); }
-.p-pin .pin-btn.is-on { color: var(--rtb-muted-strong); }
-.p-pin .pin-btn svg { display: none; }
-.p-pin:hover .pin-btn svg, .p-pin .pin-btn:focus-visible svg { display: block; }
-.p-pin:hover .pin-dot, .p-pin .pin-btn:focus-visible .pin-dot { display: none; }
 .pin-open {
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
-  padding: 0;
+  padding: 0 2px;
   display: flex;
   align-items: center;
   gap: 7px;
   border: 0;
+  border-radius: 6px;
   background: none;
   color: var(--rtb-fg);
   font: inherit;
@@ -249,15 +247,27 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
   cursor: pointer;
 }
 .pin-open:disabled { cursor: default; }
-.pin-open:focus-visible { outline: 1px solid var(--rtb-run); border-radius: 4px; }
-/* Without room for a readable piece of where it belongs, that wraps out of sight; then the name is cut.
-   Status and time stay whole. */
-.pin-text { flex: 1 1 0; min-width: 0; height: 18px; line-height: 18px; display: flex; flex-wrap: wrap; column-gap: 7px; overflow: hidden; }
-.pin-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 550; }
-.pin-from { flex: 1 1 32px; min-width: 32px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--rtb-muted); }
-.pin-status { flex: 0 0 auto; font-size: 10.5px; color: var(--rtb-muted-strong); white-space: nowrap; }
-.pin-open .time { flex: 0 0 auto; min-width: 50px; text-align: right; }
+.pin-open:focus-visible { outline: 1px solid var(--rtb-run); }
+.pin-owner { flex: 0 0 20px; width: 20px; height: 20px; }
+.pin-text { flex: 1 1 0; min-width: 0; height: 18px; line-height: 18px; display: grid; grid-template-columns: minmax(0, 1fr) 76px 64px; column-gap: 7px; align-items: center; overflow: hidden; }
+.pin-main { min-width: 0; display: flex; align-items: center; gap: 7px; overflow: hidden; }
+.pin-name { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 550; }
+.pin-from { flex: 1 1 32px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--rtb-muted); }
+.pin-state { display: flex; align-items: center; justify-content: flex-end; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.pin-state .pin-status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; font-size: 10.5px; color: var(--rtb-muted-strong); white-space: nowrap; }
+.pin-state.run .pin-status { color: color-mix(in srgb, var(--rtb-run) 78%, var(--rtb-fg)); }
+.pin-state.wait .pin-status { color: var(--rtb-wait-text); font-weight: 600; }
+.pin-state.hold .pin-status { color: var(--rtb-muted-strong); }
+.pin-state.done .pin-status, .pin-state.gone .pin-status { color: var(--rtb-muted); }
+.pin-state.new .pin-status { color: var(--rtb-fg); font-weight: 600; }
+.pin-time { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; white-space: nowrap; }
+.pin-open .time { flex: 0 0 auto; min-width: 0; text-align: left; }
 .p-pin.is-gone .pin-name { color: var(--rtb-muted); font-weight: 400; }
+.p-pin.is-gone .pin-owner { opacity: .55; }
+.p-pin > .pin-btn { flex: 0 0 22px; width: 22px; height: 24px; opacity: .55; }
+.p-pin:hover > .pin-btn, .p-pin > .pin-btn:hover, .p-pin > .pin-btn:focus-visible { opacity: 1; }
+.p-pin > .pin-btn.is-on { color: var(--rtb-muted-strong); }
+.p-pin > .pin-btn.is-on:hover { color: var(--rtb-fg); }
 .pin-btn { flex: 0 0 20px; width: 20px; height: 18px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 5px; background: none; color: var(--rtb-muted); cursor: pointer; }
 .pin-btn svg { width: 13px; height: 13px; display: block; }
 .pin-btn.is-on { color: color-mix(in srgb, var(--rtb-run) 78%, var(--rtb-fg)); }
@@ -269,6 +279,25 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
 .line .pin-btn:not(.is-on) { opacity: 0; }
 .row:hover .line .pin-btn, .row:focus-visible .line .pin-btn { opacity: 1; }
 
+.p-recent-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.recent-layout {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 21px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--rtb-fg) 14%, var(--rtb-border));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rtb-muted-strong);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.recent-layout svg { width: 12px; height: 12px; display: block; }
+.recent-layout:hover { background: color-mix(in srgb, var(--rtb-fg) 8%, transparent); color: var(--rtb-fg); }
+.recent-layout:focus-visible { outline: 1px solid var(--rtb-run); outline-offset: 1px; }
 .p-views { display: flex; gap: 14px; }
 .p-views button {
   padding: 2px 0 3px;
@@ -437,11 +466,8 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
   transition: background .12s ease;
 }
 .node > .row:hover { background: color-mix(in srgb, var(--rtb-fg) 8%, transparent); }
-/* The only tasks with a fill, so they are found at a glance. */
-/* The clear border keeps two of them in a row apart. */
+/* Waiting tasks keep the same row surface as every other task. */
 .node > .row.is-wait { padding-block: 5px; border: solid transparent; border-width: 1px 0; background-clip: padding-box; }
-.node > .row.is-wait { background-color: color-mix(in srgb, var(--rtb-wait) 11%, transparent); --row-bg: color-mix(in srgb, var(--rtb-wait) 11%, var(--rtb-card)); }
-.node > .row.is-wait:hover { background-color: color-mix(in srgb, var(--rtb-wait) 17%, transparent); }
 .row.flash { animation: rowflash .95s ease-out; }
 .row { cursor: pointer; }
 .row.is-static { cursor: default; }
@@ -514,13 +540,22 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
 .ico-btn { padding: 0; border: 0; font-family: inherit; cursor: pointer; }
 .ico-btn:hover { outline: 2px solid color-mix(in srgb, var(--rtb-run) 45%, transparent); outline-offset: 1px; }
 .ico.avatar { --type: var(--rtb-type-bot); border-radius: 50%; font-weight: 650; }
+.ico.avatar.has-image { background: transparent; }
+.avatar-img { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; display: block; }
+.avatar-emoji { font-size: 12px; line-height: 1; }
+.ico .agent-icon { width: 13px; height: 13px; display: block; }
+.agent-icon-img { width: 14px; height: 14px; border-radius: 3px; object-fit: contain; display: block; }
+.ico.has-project-icon { background: transparent; }
+.project-icon-img { width: 20px; height: 20px; border-radius: 5px; object-fit: cover; display: block; }
+.project-emoji { font-size: 13px; line-height: 1; }
 .ico.ico-session { --type: var(--rtb-type-session); }
 .ico.ico-worker { --type: var(--rtb-type-worker); }
-.ico.avatar, .ico.ico-session, .ico.ico-worker {
+.ico.ico-item { --type: var(--rtb-wait); }
+.ico.avatar, .ico.ico-session, .ico.ico-worker, .ico.ico-item {
   background: color-mix(in srgb, var(--type) 13%, transparent);
   color: color-mix(in srgb, var(--type) 78%, var(--rtb-fg));
 }
-html[data-theme="dark"] .ico.avatar, html[data-theme="dark"] .ico.ico-session, html[data-theme="dark"] .ico.ico-worker {
+html[data-theme="dark"] .ico.avatar, html[data-theme="dark"] .ico.ico-session, html[data-theme="dark"] .ico.ico-worker, html[data-theme="dark"] .ico.ico-item {
   background: color-mix(in srgb, var(--type) 30%, transparent);
   color: color-mix(in srgb, var(--type) 50%, var(--rtb-fg));
 }
@@ -618,12 +653,38 @@ html[data-theme="dark"] .ico.avatar, html[data-theme="dark"] .ico.ico-session, h
 .node.is-open:not(.kind-section) > .row::after { left: 14px; top: 30px; }
 .tree > .node + .node { margin-top: 4px; }
 .node.is-collapsed > .children { display: none; }
-/* List views: time headings instead of a hierarchy, so its tasks are not indented. */
+/* Items under a waiting session: the same child level, with their own connector lines. */
+.item-children { position: relative; padding-left: 24px; margin-top: 1px; }
+.item-children > .node { position: relative; }
+.item-children > .node::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: 0;
+  width: 12px;
+  height: 16px;
+  border: solid var(--rtb-line);
+  border-width: 0 0 1.5px 1.5px;
+  border-bottom-left-radius: 8px;
+}
+.item-children > .node:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: 0;
+  bottom: 0;
+  border-left: 1.5px solid var(--rtb-line);
+}
+.node.kind-item > .row { align-items: flex-start; padding-top: 4px; padding-bottom: 4px; }
+.node.kind-item > .row .name { font-size: 11.5px; line-height: 17px; -webkit-line-clamp: 2; }
+.node.kind-item > .row .sub { line-height: 16px; }
+.item-number { color: color-mix(in srgb, #3b82f6 78%, var(--rtb-fg)); font-weight: 650; }
+.item-title { color: var(--rtb-muted-strong); }
+.node.kind-item > .row:hover .item-title { color: var(--rtb-fg); }
+/* List views: time headings, with the same nested tree indentation as the other tabs. */
 .node.kind-section > .row { align-items: center; padding-top: 4px; padding-bottom: 4px; background: none; }
 .node.kind-section > .row:hover { background: color-mix(in srgb, var(--rtb-fg) 5%, transparent); }
 .node.kind-section > .row .name { font-size: 11.5px; font-weight: 650; color: var(--rtb-muted-strong); }
-.node.kind-section > .children { padding-left: 0; }
-.node.kind-section > .children > .node::before, .node.kind-section > .children > .node::after { content: none; }
 .section-count { margin-left: 6px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .new-dot {
   display: inline-block;
