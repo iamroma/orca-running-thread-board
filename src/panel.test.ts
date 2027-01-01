@@ -398,8 +398,8 @@ test('状态统计互不重叠，点击只看该状态，再点一次恢复折�
   const number = (status: string) => els.head.innerHTML
     .match(new RegExp(`data-status="${status}"[^>]*><span class="tile-num"><i></i>(\\d+)<`))?.[1]
   const tiles = [...els.head.innerHTML.matchAll(/data-status="([^"]+)"/g)].map((match) => match[1])
-  assert.deepEqual(tiles, ['waiting', 'working', 'waiting_external', 'done', 'recent'])
-  assert.deepEqual(tiles.map(number), ['2', '2', '0', '1', '5'], '排队中的 Worker 没有自己的格子，但算在「最近」里')
+  assert.deepEqual(tiles, ['recent', 'waiting', 'working', 'waiting_external', 'done'])
+  assert.deepEqual(tiles.map(number), ['4', '2', '2', '0', '1'], '总览卡片排第 1 位，默认全部模式按会话聚合 + 等你处理子 Worker 提级计数（s:run + 提级 w:wait + s:wait + s:done）')
   assert.ok(els.head.innerHTML.includes('会话 1 · Worker 1'), 'running count must be split in the tooltip')
   assert.ok(/data-wait-since="\d+">18m</.test(els.head.innerHTML), 'longest wait must be shown')
   assert.ok(/data-status="waiting_external"[^>]* disabled>/.test(els.head.innerHTML), 'empty tiles are not clickable')
@@ -705,81 +705,129 @@ test('等待中按最新等待在前分段：1天内、1–3天、3天以上，�
   assert.deepEqual(shown(), folded, '恢复原来的树和折叠状态')
 })
 
-const pickRange = (listeners: Record<string, Array<(event: any) => void>>, range: string) => {
-  for (const fn of listeners.change!) fn({ target: { dataset: { stub: 'range' }, value: range } })
+const pickRange = (press: (dataset: Record<string, string>) => void, range: string) => {
+  press({ stub: 'range', range })
 }
 
-test('最近活跃默认平铺展示时间范围内的任务，可按最近活动排序；按钮可切换为树形，Worker 默认收起', async () => {
-  const { context, els, press, type, shown, search, listeners } = loadSearchPanel()
+test('总览 Tab 展示 4 状态全局看板：默认全部（已完成超 5 条先展 5 条）、支持 24h/1h 切换、子 Worker 提级、跨 Tab 联动与搜索隐藏空分区', async () => {
+  const { context, els, press, type, shown, search } = loadSearchPanel()
   vm.runInContext(`
     Date.now = () => new Date(2026, 0, 10, 12).getTime()
+    const ago = (hours) => Date.now() - hours * 3_600_000
     const leaf = (id, kind, status, hours, children = [], extra) => ({ id, kind, name: id, status, canView: true, children,
       startedAt: status === 'done' ? null : ago(hours), finishedAt: status === 'done' ? ago(hours) : null, ...extra })
-    const ago = (hours) => Date.now() - hours * 3_600_000
     const board = (extra = []) => ({ generatedAt: 1, stats: {}, roots: [
       { id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）', status: 'done', canView: false, children: [
         { id: 'p', kind: 'pseudo', name: 'demo', status: 'done', canView: false, children: [
-          leaf('s:2d', 'session', 'done', 48), leaf('s:20h', 'session', 'done', 20), leaf('s:5h', 'session', 'done', 5)] },
+          leaf('s:d6', 'session', 'done', 120),
+          leaf('s:d5', 'session', 'done', 72),
+          leaf('s:d4', 'session', 'done', 48),
+          leaf('s:16h', 'session', 'done', 16),
+          leaf('s:5h', 'session', 'done', 5)] },
+        { id: 'p2', kind: 'pseudo', name: 'solo', status: 'working', canView: false, children: [
+          leaf('w:orphan-q', 'worker', 'queued', 0.2),
+        ] },
       ] },
-      { id: 'bot:idle', kind: 'bot', name: '闲置', status: 'done', canView: true, children: [leaf('s:8d', 'session', 'done', 200)] },
+      { id: 'bot:idle', kind: 'bot', name: '闲置', status: 'done', canView: true, children: [leaf('s:d7', 'session', 'done', 150)] },
       { id: 'bot:a', kind: 'bot', name: '发布助手', status: 'working', canView: true, children: [
         leaf('s:20m', 'session', 'done', 0.3, [leaf('w:20m', 'worker', 'done', 0.3), leaf('w:old', 'worker', 'done', 100)]),
-        leaf('s:wait', 'session', 'waiting', 90, [], { activityAt: ago(2) }),
-        leaf('s:quiet', 'session', 'waiting_external', 90, [leaf('w:3h', 'worker', 'done', 3)], { activityAt: ago(80) }),
-        leaf('s:long', 'session', 'working', 30, [leaf('w:long', 'worker', 'working', 30), leaf('w:queue', 'worker', 'queued', 30)]), ...extra,
+        leaf('s:wait-2h', 'session', 'waiting', 90, [], { activityAt: ago(2) }),
+        leaf('s:wait-10d', 'session', 'waiting', 240, [], { activityAt: ago(240) }),
+        leaf('s:hold-30h', 'session', 'waiting_external', 90, [], { activityAt: ago(30) }),
+        leaf('s:run', 'session', 'working', 30, [
+          leaf('w:run', 'worker', 'working', 30),
+          leaf('w:sub-wait', 'worker', 'waiting', 0.5, [], { activityAt: ago(0.5), waitNote: '等你处理 · 确认发布' }),
+          leaf('w:sub-done', 'worker', 'done', 0.1),
+        ]), ...extra,
       ] },
     ] })
     globalThis.leaf = leaf; globalThis.board = board; applySnapshot(board())
   `, context)
   const folded = shown()
   const tile = () => els.head!.innerHTML.match(/data-status="recent".*?<\/i>(\d+)<.*?<span class="tile-sub"[^>]*>([^<]+)</)!.slice(1).join()
-  assert.equal(tile(), '8,刚刚')
-  assert.ok(!els['list-bar']!.innerHTML.includes('p-range'))
+  // 默认全部：waiting(w:sub-wait, s:wait-2h, s:wait-10d)=3 + working(s:run, w:orphan-q)=2 + waiting_external(s:hold-30h)=1 + done(7条)=7 => 13
+  assert.equal(tile(), '13,刚刚')
+  assert.ok(els.head!.innerHTML.includes('<span class="tile-label">总览</span>'))
+  assert.ok(!els['list-bar']!.innerHTML.includes('p-range-tabs'))
 
   press({ stub: 'status', status: 'recent' })
-  assert.deepEqual(shown(), ['s:long', 'w:long', 'w:queue', 's:20m', 'w:20m', 's:wait', 'w:3h', 's:5h'],
-    '默认平铺：只列任务，不带 Bot / 项目层级，正在运行和排队的在最前')
-  assert.ok(els.tree!.innerHTML.includes('unit-origin') && !els.tree!.innerHTML.includes('data-row="bot:a"'))
-  assert.ok(els['list-bar']!.innerHTML.includes('data-stub="recentLayout"') && els['list-bar']!.innerHTML.includes('>平铺</span>'))
-  press({ stub: 'recentLayout' })
-  assert.ok(els['list-bar']!.innerHTML.includes('>树形</span>'))
-  assert.deepEqual(shown(), ['bot:a', 's:long', 's:20m', 's:wait', 's:quiet', 'w:3h', 'pseudo:workspaces', 'p', 's:5h'],
-    '切换为树形后只因 Worker 活跃才出现的会话直接展开，其余会话的 Worker 收起')
-  assert.ok(els.tree!.innerHTML.includes('展开 · 2 个 Worker') && els.tree!.innerHTML.includes('折叠 · 1 个 Worker') && els.tree!.innerHTML.includes('折叠 · 4 个会话'))
-  assert.deepEqual([...els['list-bar']!.innerHTML.matchAll(/<option value="(\w+)"( selected)?>([^<]+)</g)].map((match) => match.slice(1).join()),
-    ['hour,,1 小时', 'today, selected,今天', 'yesterday,,昨天起', 'week,,7 天'], '默认看今天')
-  pickRange(listeners, 'yesterday')
-  press({ toggle: 's:long' })
-  assert.ok(shown().includes('w:long') && shown().includes('w:queue'), '跑了很久和排队的也算活跃')
+  assert.ok(els['list-bar']!.innerHTML.includes('>全局看板<'))
+  assert.deepEqual(
+    [...els['list-bar']!.innerHTML.matchAll(/data-range="([^"]+)"[^>]*aria-pressed="(true|false)"/g)].map((m) => `${m[1]}:${m[2]}`),
+    ['all:true', '24h:false', '1h:false'],
+    '展示 全部 / 24h / 1h 三档切换且默认 全部',
+  )
+  // 全部模式下：已完成有 7 条，默认先展最新 5 条，其余 2 条收在「展开其余 2 条（共 7 条）」按钮中；无截断不显示 sec-more
+  assert.deepEqual(shown(), [
+    'recent:waiting', 'w:sub-wait', 's:wait-2h', 's:wait-10d',
+    'recent:working', 's:run', 'w:orphan-q',
+    'recent:waiting_external', 's:hold-30h',
+    'recent:done', 's:20m', 's:5h', 's:16h', 's:d4', 's:d5',
+  ], '默认全部模式保留超过 7 天的等待任务，已完成先展最新 5 条')
+  assert.ok(els.tree!.innerHTML.includes('展开其余 2 条（共 7 条）') && !els.tree!.innerHTML.includes('sec-more'))
+  assert.ok(els.tree!.innerHTML.includes('<span class="promoted-tag">子 Worker</span>') && els.tree!.innerHTML.includes('<div class="unit-origin" title="s:run">s:run</div>'))
+  assert.ok(els.tree!.innerHTML.includes('<span class="ico-pair"><button class="ico avatar owner-ico ico-btn" type="button" tabindex="-1" data-action="view" data-id="bot:a" title="打开 发布助手 的聊天" aria-label="打开 发布助手 的聊天">发</button><button class="ico ico-btn ico-session" type="button" tabindex="-1" data-action="view" data-id="s:run"'), 'Bot 头像与会话图标均独立可点击')
+  assert.ok(els.tree!.innerHTML.includes('<span class="ico-pair"><button class="ico ico-pseudo owner-ico is-muted ico-btn" type="button" tabindex="-1" data-action="view" data-id="s:5h" title="打开工作区 · demo"'), '非 Bot 项目/工作区图标与会话图标均独立可点击')
+  assert.ok(!els.tree!.innerHTML.includes('<div class="unit-origin" title="发布助手">'), '全局看板普通会话不再用第三行文字展示 Bot 名')
+  assert.ok(!els.tree!.innerHTML.includes('<div class="unit-origin" title="demo">'), '全局看板非 Bot 会话不再用第三行文字展示项目名')
+  assert.ok(els.tree!.innerHTML.includes('<span class="status">排队中</span>'))
 
-  pickRange(listeners, 'hour')
-  assert.deepEqual(shown(), ['bot:a', 's:long', 'w:long', 'w:queue', 's:20m'], '换时间范围不影响手动展开的')
-  assert.equal(tile(), '5,刚刚')
-  pickRange(listeners, 'today')
-  assert.deepEqual(shown().slice(-3), ['pseudo:workspaces', 'p', 's:5h'])
-  pickRange(listeners, 'week')
-  assert.deepEqual(shown().slice(-5), ['pseudo:workspaces', 'p', 's:5h', 's:20h', 's:2d'])
-  assert.equal(tile(), '12,刚刚')
+  // 点击「展开其余 2 条」原地展开剩余已完成任务
+  press({ stub: 'expandDone' })
+  assert.ok(shown().includes('s:d6') && shown().includes('s:d7') && !els.tree!.innerHTML.includes('sec-show-all'))
 
-  vm.runInContext(`applySnapshot(board([leaf('s:new', 'session', 'done', 0, [leaf('w:new', 'worker', 'done', 0)])]))`, context)
-  assert.deepEqual(shown().slice(0, 5), ['bot:a', 's:long', 'w:long', 'w:queue', 's:new'])
+  // 展开会话内的子 Worker
+  press({ toggle: 's:run' })
+  assert.ok(shown().includes('w:run') && shown().includes('w:sub-done'))
+
+  // 切到 24h：严格按 24h 截断，等待中变为空分区并显示「近 24h 无 · 查看全部 1 →」，等你处理与已完成露出「全部 N →」
+  pickRange(press, '24h')
+  assert.deepEqual(shown(), [
+    'recent:waiting', 'w:sub-wait', 's:wait-2h',
+    'recent:working', 's:run', 'w:run', 'w:sub-wait', 'w:sub-done', 'w:orphan-q',
+    'recent:done', 's:20m', 's:5h', 's:16h',
+  ], '24h 截断超 24h 的等待与已完成，保持 s:run 手动展开')
+  const html24h = els.tree!.innerHTML
+  assert.ok(html24h.includes('data-id="recent:waiting_external"') && html24h.includes('近 24h 无 ·') && html24h.includes('查看全部 1 →'))
+  assert.ok(html24h.includes('全部 3 →') && html24h.includes('全部 7 →'))
+  const workingBlock = html24h.slice(html24h.indexOf('data-id="recent:working"'), html24h.indexOf('data-id="recent:waiting_external"'))
+  assert.ok(!workingBlock.includes('sec-more'), '运行中没有溢出时不显示多余链接')
+  assert.equal(tile(), '7,刚刚')
+
+  // 切到 1h
+  pickRange(press, '1h')
+  assert.ok(!shown().includes('s:wait-2h') && !shown().includes('s:5h') && shown().includes('s:20m') && shown().includes('w:sub-wait'))
+  assert.ok(els.tree!.innerHTML.includes('近 1h 无 ·'))
+  assert.equal(tile(), '4,刚刚')
+
+  // 跨 Tab 联动跳转：点「全部 7 →」直达「已完成」全量 Tab
+  press({ stub: 'jumpStatus', status: 'done' })
+  assert.equal(vm.runInContext('state.filter', context), 'done')
+  assert.ok(shown().includes('done:older') && shown().includes('s:16h'))
+  press({ toggle: 'done:older' })
+  assert.ok(shown().includes('s:d4'))
+
+  // 切回总览 24h，验证搜索原地过滤并隐藏 0 命中空分区
+  press({ stub: 'status', status: 'recent' })
+  pickRange(press, '24h')
   press({ stub: 'search' })
-  await type('w:20m')
-  assert.deepEqual(shown(), ['bot:a', 's:20m', 'w:20m'])
+  await type('s:16h')
+  assert.deepEqual(shown(), ['recent:done', 's:16h'])
+  assert.ok(!els.tree!.innerHTML.includes('data-id="recent:waiting"'), '搜索态隐藏 0 命中空分区')
   assert.equal(search.count.textContent, '1 条')
   await type('没有这个')
-  assert.ok(els.tree!.innerHTML.includes('当前只在「最近活跃 · 7 天」里找'))
-  await type('s:8d')
+  assert.ok(els.tree!.innerHTML.includes('当前只在「全局看板 · 24 小时」里找'))
+  await type('s:d7')
   assert.deepEqual(shown(), [])
   press({ stub: 'searchAll' })
-  assert.deepEqual(shown(), ['bot:idle', 's:8d'], '保留关键词，改为在全部任务里找')
+  assert.deepEqual(shown(), ['bot:idle', 's:d7'], '保留关键词，改为在全部任务里找')
   press({ stub: 'status', status: 'recent' })
   press({ stub: 'search' })
   press({ stub: 'status', status: 'recent' })
-  assert.deepEqual(shown(), folded, '其他视图的顺序和折叠不变')
+  assert.deepEqual(shown(), folded, '退出筛选后恢复原来的完整树折叠状态')
 })
 
-test('最近活跃里正在运行的排最前，其中最近开始的在前；会话随里面新开始的 Worker 一起顶上去', () => {
+test('总览看板运行中分区内：最近开始的排最前，会话随里面新开始的 Worker 一起顶上去，排队的排在运行中之后', () => {
   const { context, els } = loadPanel()
   const rows = () => [...els.tree!.innerHTML.matchAll(/data-row="([^"]+)"/g)].map((match) => match[1])
   vm.runInContext(`
@@ -793,48 +841,45 @@ test('最近活跃里正在运行的排最前，其中最近开始的在前；�
       { id: 'bot:b', kind: 'bot', name: 'B', status: 'working', canView: true, children: [leaf('s:5m', 'session', 'working', 5)] },
     ] })
     state.filter = 'recent'
-    state.recentLayout = 'tree'
     applySnapshot(board())
   `, context)
-  assert.deepEqual(rows(), ['bot:b', 's:5m', 'bot:a', 's:30m', 's:90m', 's:done'])
+  assert.deepEqual(rows(), ['recent:working', 's:5m', 's:30m', 's:90m', 'recent:done', 's:done'])
   vm.runInContext("applySnapshot(board([leaf('w:new', 'worker', 'working', 2)]))", context)
-  assert.deepEqual(rows(), ['bot:a', 's:90m', 's:30m', 's:done', 'bot:b', 's:5m'])
+  assert.deepEqual(rows(), ['recent:working', 's:90m', 's:5m', 's:30m', 'recent:done', 's:done'])
   vm.runInContext("applySnapshot(board([{ ...leaf('w:queued', 'worker', 'queued', 0), createdAt: ago(1) }]))", context)
-  assert.deepEqual(rows(), ['bot:a', 's:90m', 's:30m', 's:done', 'bot:b', 's:5m'], '排队的按创建时间算')
+  assert.deepEqual(rows(), ['recent:working', 's:90m', 's:5m', 's:30m', 'recent:done', 's:done'], '排队的子 Worker 按创建时间带动所属会话顶上去')
 })
 
-test('打开面板即选中「最近」；过了时间的任务自己消失，格子写明最近一次活动，再点一次是折叠的完整树', () => {
+test('打开面板即选中「总览」默认全部；切到 24h 后超时自动滑出变为轻量空占位并露出全部跳转；再点一次回到折叠完整树', () => {
   const { context, els, listeners } = loadPanel({ asOpened: true })
   const press = (dataset: Record<string, string>) => listeners.click![0]!({ target: { closest: () => ({ dataset }) } })
   vm.runInContext(`
-    let clock = new Date(2026, 0, 10, 23, 30).getTime()
+    let clock = new Date(2026, 0, 10, 12, 0).getTime()
     Date.now = () => clock
     const snapshot = { generatedAt: 1, stats: {}, roots: [{ id: 'bot:a', kind: 'bot', name: 'A', status: 'done', canView: true, children: [
-      { id: 's', kind: 'session', name: 'S', status: 'done', canView: true, children: [], finishedAt: clock - 37 * 60_000 },
+      { id: 's', kind: 'session', name: 'S', status: 'done', canView: true, children: [], finishedAt: clock - 23.5 * 3_600_000 },
     ] }] }
     applySnapshot(snapshot)
   `, context)
   const rows = () => [...els.tree!.innerHTML.matchAll(/data-row="([^"]+)"/g)].map((match) => match[1])
-  assert.deepEqual(rows(), ['s'], '默认平铺只列任务')
+  assert.deepEqual(rows(), ['recent:done', 's'], '默认进入总览全局看板')
   assert.ok(/data-status="recent"[^>]*aria-pressed="true"/.test(els.head!.innerHTML))
-  assert.ok(/data-active-at="\d+">37 分钟前</.test(els.head!.innerHTML))
-  assert.ok(els['list-bar']!.innerHTML.includes('data-stub="recentLayout"') && els['list-bar']!.innerHTML.includes('>平铺</span>'))
+  assert.ok(/data-active-at="\d+">昨天 12:30</.test(els.head!.innerHTML))
+  assert.ok(els['list-bar']!.innerHTML.includes('data-range="all"'))
+  assert.ok(els.tree!.innerHTML.includes('<span>暂无</span>'), '全部模式下空分区显示「暂无」')
 
-  assert.ok(els['list-bar']!.innerHTML.includes('data-view="activity"') && /value="today" selected/.test(els['list-bar']!.innerHTML), '默认是最近活跃 · 今天')
-  press({ stub: 'recentLayout' })
-  assert.deepEqual(rows(), ['bot:a', 's'], '切换为树形')
-  assert.ok(els['list-bar']!.innerHTML.includes('>树形</span>'))
-  press({ stub: 'recentLayout' })
-  assert.deepEqual(rows(), ['s'], '再点切回默认平铺')
+  // 切到 24h 并推进 1 小时，s 超过 24 小时滚动窗口
+  pickRange(press, '24h')
   vm.runInContext('clock += 3_600_000; applySnapshot(snapshot)', context)
-  assert.deepEqual(rows(), [], '过了零点就不算今天')
-  assert.ok(els.tree!.innerHTML.includes('今天没有活动') && els.tree!.innerHTML.includes('更长的时间范围'))
+  assert.deepEqual(rows(), [], '超过 24h 后滑出，4 个空分区头均无展开行')
+  assert.ok(els.tree!.innerHTML.includes('data-id="recent:done"') && els.tree!.innerHTML.includes('近 24h 无 ·') && els.tree!.innerHTML.includes('查看全部 1 →'))
+  assert.ok(els.tree!.innerHTML.includes('data-id="recent:waiting"') && els.tree!.innerHTML.includes('<span>近 24h 无</span>'))
   press({ stub: 'status', status: 'recent' })
   assert.deepEqual(rows(), ['bot:a'])
-  assert.ok(!/data-status="recent"[^>]* disabled/.test(els.head!.innerHTML), '没有活动时仍可点开')
+  assert.ok(!/data-status="recent"[^>]* disabled/.test(els.head!.innerHTML), '没有 24h 活动时仍可点开')
 })
 
-test('记住上次选的格子、子标签和时间范围：下次打开沿用，搜索时的临时切换不记，无效内容用默认值', async () => {
+test('记住上次选的格子和时间范围（all/24h/1h）：兼容旧存储迁移、搜索临时切换不记、无效内容用默认值', async () => {
   const board = `applySnapshot({ generatedAt: 1, stats: {}, roots: [{ id: 'bot:a', kind: 'bot', name: 'A', status: 'working', canView: true, children: [
     { id: 's:run', kind: 'session', name: 'S', status: 'working', canView: true, startedAt: Date.now(), children: [
       { id: 'w:run', kind: 'worker', name: 'W', status: 'working', canView: true, startedAt: Date.now(), children: [] }] },
@@ -847,43 +892,48 @@ test('记住上次选的格子、子标签和时间范围：下次打开沿用�
     if (!late) vm.runInContext(board, panel.context)
     return {
       ...panel,
-      view: () => vm.runInContext('[state.filter, state.recentView, state.range].join()', panel.context),
+      view: () => vm.runInContext('[state.filter, state.range].join()', panel.context),
       rows: () => [...panel.els.tree!.innerHTML.matchAll(/data-row="([^"]+)"/g)].map((match) => match[1]),
       press: (dataset: Record<string, string>) => panel.listeners.click![0]!({ target: { closest: () => ({ dataset }) } }),
     }
   }
   const first = await reopen()
-  assert.equal(first.view(), 'recent,activity,today', '第一次打开')
-  pickRange(first.listeners, 'week')
-  first.press({ stub: 'recentView', view: 'opened' })
-  assert.deepEqual({ ...first.saved['panel.view.v1'] as object }, { filter: 'recent', recentView: 'opened', range: 'week', recentLayout: 'flat' })
-  assert.equal((await reopen(first.saved['panel.view.v1'])).view(), 'recent,opened,week')
+  assert.equal(first.view(), 'recent,all', '第一次打开默认总览 · 全部')
+  pickRange(first.press, '24h')
+  assert.deepEqual({ ...first.saved['panel.view.v1'] as object }, { filter: 'recent', range: '24h' })
+  assert.equal((await reopen(first.saved['panel.view.v1'])).view(), 'recent,24h')
+
+  // 兼容旧版本存储的 range 值
+  assert.equal((await reopen({ filter: 'recent', range: 'hour', recentView: 'opened', recentLayout: 'tree' })).view(), 'recent,1h', '旧 hour 映射为 1h')
+  assert.equal((await reopen({ filter: 'recent', range: 'today' })).view(), 'recent,all', '旧 today 回落为默认 all')
+  assert.equal((await reopen({ filter: 'recent', range: '12h' })).view(), 'recent,all', '旧 12h 回落为默认 all')
+  assert.equal((await reopen({ filter: 'recent', range: 'week' })).view(), 'recent,all', '旧 week 回落为默认 all')
 
   first.press({ stub: 'status', status: 'working' })
   for (const late of [false, true]) {
     const again = await reopen(first.saved['panel.view.v1'], late)
-    assert.equal(again.view(), 'working,opened,week')
+    assert.equal(again.view(), 'working,24h')
     assert.deepEqual(again.rows(), ['bot:a', 's:run', 'w:run'], '和点开这个格子时一样展开')
     again.press({ stub: 'status', status: 'working' })
     assert.deepEqual(again.rows(), ['bot:a'], '完整的树仍默认折叠')
     const tree = await reopen(again.saved['panel.view.v1'], late)
-    assert.equal(tree.view(), ',opened,week', '停在完整的树也记住')
+    assert.equal(tree.view(), ',24h', '停在完整的树也记住')
     assert.deepEqual(tree.rows(), ['bot:a'])
   }
 
   first.press({ stub: 'searchAll' })
   assert.equal((first.saved['panel.view.v1'] as any).filter, 'working', '「在全部任务里找」只是临时切换')
-  for (const odd of ['x', { filter: 'queued', recentView: 'toString', range: 3 }]) assert.equal((await reopen(odd)).view(), 'recent,activity,today')
+  for (const odd of ['x', { filter: 'queued', range: 3 }]) assert.equal((await reopen(odd)).view(), 'recent,all')
 
   const quick = await reopen()
-  quick.saved['panel.view.v1'] = { filter: 'done', recentView: 'activity', range: 'hour' }
+  quick.saved['panel.view.v1'] = { filter: 'done', range: '1h' }
   const loading = vm.runInContext('loadView()', quick.context)
-  pickRange(quick.listeners, 'week')
+  pickRange(quick.press, '24h')
   await loading
-  assert.equal(quick.view(), 'recent,activity,week', '读取期间的点击优先')
+  assert.equal(quick.view(), 'recent,24h', '读取期间的点击优先')
 
   const failing = loadPanel({ asOpened: true, storageFails: true })
-  vm.runInContext(`${board}; chooseRange('hour')`, failing.context)
+  vm.runInContext(`${board}; chooseRange('1h')`, failing.context)
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.ok((failing.els.toast as any).textContent.includes('已切换，但没能保存'))
 })
@@ -1161,76 +1211,50 @@ test('输入法组字时不搜索，Esc 先清空再关闭；菜单打开时不�
   assert.equal(search.agent.innerHTML, '正在选')
 })
 
-const openedBoard = `
-  const ago = (hours) => Date.now() - hours * 3_600_000
-  const leaf = (id, kind, status, extra) => ({ id, kind, name: id, status, canView: true, children: [], startedAt: ago(50), ...extra })
-  const board = { generatedAt: 1, stats: {}, roots: [
-    { id: 'pseudo:workspaces', kind: 'pseudo', name: '直接工作区（非 Bot）', status: 'done', canView: false, children: [
-      { id: 'p', kind: 'pseudo', name: 'demo', status: 'done', canView: false, children: [leaf('s:direct', 'session', 'done', { finishedAt: ago(60) })] },
-    ] },
-    { id: 'bot:a', kind: 'bot', name: '发布助手', status: 'working', canView: true, children: [
-      leaf('s:run', 'session', 'working', { agent: 'codex · gpt-6', children: [leaf('w:1', 'worker', 'done', { agent: 'pi', finishedAt: ago(1) })] }),
-      leaf('s:item', 'session', 'waiting', { waitNote: '等你处理 Item #12', waitItem: { botId: 'b', number: 12 } }),
-      leaf('s:never', 'session', 'done', { finishedAt: ago(1) }),
-    ] },
-  ] }
-`
-
-test('最近打开：从看板点开的任务按树展示，每一层最近打开的在前，重复打开只留一次，记录会保存', async () => {
-  const { context, els, saved, press, type, choose, shown, search } = loadSearchPanel()
-  vm.runInContext(`${openedBoard}; applySnapshot(board)`, context)
-  const open = async (dataset: Record<string, string>) => {
-    press(dataset)
-    for (let i = 0; i < 4; i += 1) await settle()
-    vm.runInContext('Date.now = ((at) => () => at)(Date.now() + 60_000)', context)
-  }
+test('最近看板折叠交互、未读自动标已读与 7 天溢出判定不因折叠子 Worker 误报', async () => {
+  const { context, els, saved, press, shown } = loadSearchPanel()
+  vm.runInContext(`
+    const ago = (hours) => Date.now() - hours * 3_600_000
+    const leaf = (id, kind, status, extra) => ({ id, kind, name: id, status, canView: true, children: [], ...extra })
+    const board = { generatedAt: 1, stats: {}, roots: [
+      { id: 'bot:a', kind: 'bot', name: '发布助手', status: 'working', canView: true, children: [
+        leaf('s:run', 'session', 'working', { startedAt: ago(1), children: [
+          leaf('w:1', 'worker', 'done', { finishedAt: ago(0.5) }),
+          leaf('w:2', 'worker', 'done', { finishedAt: ago(0.4) }),
+        ] }),
+        leaf('s:done-new', 'session', 'done', { finishedAt: ago(0.2), children: [
+          leaf('w:child-done', 'worker', 'done', { finishedAt: ago(0.2) }),
+        ] }),
+      ] },
+    ] }
+    globalThis.board = board
+    applySnapshot(board)
+  `, context)
+  saved['panel.reviewed.v1'] = { since: Date.now() - 3_600_000, seen: {} }
+  await vm.runInContext('loadReview()', context)
   press({ stub: 'status', status: 'recent' })
-  assert.ok(els['list-bar']!.innerHTML.includes('value="today" selected'))
-  press({ stub: 'recentView', view: 'opened' })
-  assert.deepEqual([...els['list-bar']!.innerHTML.matchAll(/data-view="\w+"[^>]*>([^<]+)</g)].map((match) => match[1]), ['最近活跃', '最近打开'])
-  assert.ok(/data-status="recent".*?tile-label">最近</.test(els.head!.innerHTML), '格子不和标签重名')
-  assert.deepEqual(shown(), [])
-  assert.ok(els.tree!.innerHTML.includes('最近 12 小时没有从看板打开过任务'))
-  assert.ok(!els['list-bar']!.innerHTML.includes('p-range'), '最近打开不分时间范围')
 
-  await open({ action: 'view', id: 'bot:a' })
-  assert.deepEqual(shown(), [], '点 Bot 头像不算打开任务')
-  await open({ action: 'view', id: 'w:1' })
-  assert.deepEqual(shown(), ['bot:a', 's:run', 'w:1'], '只打开过 Worker 时，所属会话留作层级')
-  assert.equal(els.tree!.innerHTML.split('t-open').length - 1, 1, '没打开过的会话不写打开时间')
-  for (const id of ['s:direct', 's:run']) await open({ action: 'view', id })
-  await open({ action: 'open-item', id: 's:item' })
-  assert.deepEqual(shown().slice(0, 4), ['bot:a', 's:item', 's:run', 'w:1'], '会话里打开过的 Worker 不收起')
-  await open({ action: 'view', id: 's:direct' })
-  assert.deepEqual(shown().slice(-4), ['bot:a', 's:item', 's:run', 'w:1'], '刚打开的任务连同所属项目排到最前')
-  assert.equal(shown().at(-5), 's:direct')
-  assert.ok(!shown().includes('s:never'))
-  assert.deepEqual(Object.keys(saved['panel.opened.v1'] as object), ['s:direct', 's:item', 's:run', 'w:1'])
-  const html = els.tree!.innerHTML
-  assert.ok(html.includes('运行中</span>') && html.includes('data-action="open-item" data-id="s:item"'), '写明现在的状态和等待原因')
-  assert.ok(/t-open" data-mode="open"[^>]*>1 分钟前打开</.test(html))
+  // s:done-new 虽然包含子 Worker，且 s:run 内有 2 个 done Worker，但 7 天内已完成的顶层会话只有 s:done-new 1 条，绝不误报 7 天溢出
+  assert.ok(!els.tree!.innerHTML.includes('sec-more'), '所有顶层会话都在 24h 内，不误报 7 天溢出')
+  assert.ok(els.tree!.innerHTML.includes('class="new-dot"'), '24h 已完成分区保留未读蓝点')
+  assert.ok(els.head!.innerHTML.includes('未读 1'))
 
-  press({ stub: 'search' })
-  await type('发布助手')
-  assert.deepEqual(shown(), ['bot:a', 's:item', 's:run', 'w:1'])
-  assert.equal(search.count.textContent, '3 条')
-  choose('pi')
-  assert.deepEqual(shown(), ['bot:a', 's:run', 'w:1'])
-  assert.equal(search.count.textContent, '1 条')
-  await type('没有这个')
-  assert.ok(els.tree!.innerHTML.includes('当前只在「最近打开」里找'))
-  press({ stub: 'search' })
-  press({ stub: 'recentView', view: 'activity' })
-  assert.ok(shown().includes('s:run') && !els.tree!.innerHTML.includes('t-open'), '最近活跃默认平铺')
+  // 点击未读项打开后自动标已读
+  press({ action: 'view', id: 's:done-new' })
+  await settle()
+  assert.ok(!els.tree!.innerHTML.includes('class="new-dot"'), '打开后未读蓝点消除')
+  assert.ok(!els.head!.innerHTML.includes('未读 1'))
 
-  press({ stub: 'recentView', view: 'opened' })
-  vm.runInContext(`state.opened = { 's:run': Date.now() - 12 * 3_600_000 + 60_000, 'w:1': Date.now() - 3_600_000, 's:item': Date.now() - 12 * 3_600_000 - 60_000 }; applySnapshot(board)`, context)
-  assert.deepEqual(shown(), ['bot:a', 's:run', 'w:1'], '只留最近 12 小时打开的')
-  vm.runInContext('Date.now = ((at) => () => at)(Date.now() + 120_000); renderAll()', context)
-  assert.deepEqual(shown(), ['bot:a', 's:run', 'w:1'])
-  assert.equal(els.tree!.innerHTML.split('t-open').length - 1, 1, '会话过了时间，只为里面的 Worker 留作层级')
-  vm.runInContext('Date.now = ((at) => () => at)(Date.now() + 12 * 3_600_000); applySnapshot(board)', context)
-  assert.deepEqual(shown(), [], '过了时间自己消失')
+  // 折叠某个状态分区后刷新快照，保持折叠；点全部折叠/全部展开正常工作
+  press({ toggle: 'recent:done' })
+  assert.ok(!shown().includes('s:done-new') && shown().includes('s:run'))
+  vm.runInContext('applySnapshot(board)', context)
+  assert.ok(!shown().includes('s:done-new'), '刷新快照不重置手动折叠的分区')
+
+  press({ stub: 'collapseAll' })
+  assert.deepEqual(shown(), ['recent:working', 'recent:done'], '全部折叠仅保留非空分区头')
+  press({ stub: 'collapseAll' })
+  assert.ok(shown().includes('s:run') && shown().includes('s:done-new'), '再次点击全部展开')
 })
 
 const pinsBoard = `
@@ -1350,31 +1374,6 @@ test('固定的会话超过 7 天仍显示并能打开，Orca 里没有了会说
   vm.runInContext(pinsBoard, failing.context)
   await vm.runInContext("togglePin('session:run'), pinsTask", failing.context)
   assert.ok(failing.els.head!.innerHTML.includes('p-pins') && (failing.els.toast as any).textContent.includes('没能保存'))
-})
-
-test('打开记录：与其他窗口合并、只留最近 50 条、忽略无效内容；打开后又完成的才标未读；失败不记，保存失败会说明', async () => {
-  const { context, els, saved } = loadPanel()
-  const now = Date.now()
-  saved['panel.opened.v1'] = { 'w:1': now - 2 * 3_600_000, bad: 'x', ...Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`old:${i}`, now - (100 + i) * 3_600_000])) }
-  vm.runInContext(`${openedBoard}; state.review = { since: ago(5), seen: {} }; state.filter = 'recent'; state.recentView = 'opened'; applySnapshot(board)`, context)
-  await vm.runInContext('loadOpened()', context)
-  assert.ok(els.tree!.innerHTML.includes('data-row="w:1"') && els.tree!.innerHTML.includes('new-dot'), '打开之后才完成，算未读')
-  await vm.runInContext("handleView('w:1')", context)
-  await settle()
-  assert.ok(!els.tree!.innerHTML.includes('new-dot'))
-  const ids = Object.keys(saved['panel.opened.v1'] as object)
-  assert.equal(ids.length, 50)
-  assert.ok(ids[0] === 'w:1' && ids.includes('old:48') && !ids.includes('old:49') && !ids.includes('bad'))
-
-  await vm.runInContext("window.orca.plugin.request = async () => ({ ok: false, error: '打开失败' }); handleView('s:run')", context)
-  assert.equal(vm.runInContext("'s:run' in state.opened", context), false)
-
-  const failing = loadPanel({ storageFails: true })
-  vm.runInContext(`${openedBoard}; applySnapshot(board)`, failing.context)
-  await vm.runInContext("handleView('s:run')", failing.context)
-  await settle()
-  assert.ok((failing.els.toast as any).textContent.includes('没能记到「最近打开」'))
-  assert.equal(vm.runInContext("fmtFinished(new Date(2026, 0, 9, 15, 20).getTime(), new Date(2026, 0, 10, 12).getTime()) + '|' + timeText('open', new Date(2026, 0, 9, 15, 20).getTime(), new Date(2026, 0, 10, 12).getTime())", context), '昨天 15:20|昨天 15:20 打开')
 })
 
 test('会话因较新的 Worker 仍留在看板上时，过期的已读记录清掉后不会重新标记', () => {
