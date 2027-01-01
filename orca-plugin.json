@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "running-thread-board",
   "name": "运行线程看板 · Running Thread Board",
-  "version": "0.6.0",
-  "description": "把精力留给等你的事：结构化分层展示 Bot、会话与 Worker，实时感知哪些任务在运行、哪些在等你处理。可看最近活跃的任务、按状态筛选、切换深浅主题、直达 Bot 会话与待办；任务结束后保留 7 天。只读本地 Orca 数据。",
+  "version": "1.0.0",
+  "description": "把精力留给等你的事：以「总览」全局状态分区看板与 4 个单状态视图实时展示本机 Bot、会话与 Worker，支持全部/24h/1h 筛选、双图标一键直达 Bot 聊天/工作区/会话与待办；已完成保留 7 天，未结束持续追踪。只读本地 Orca 数据。",
   "icon": "images/icon.png",
   "cover": {
     "path": "images/cover.png",
