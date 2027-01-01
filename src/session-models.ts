@@ -235,7 +235,27 @@ function transcriptInfo(path: string): { model: string | null; modelAt: number; 
   }
 }
 
-/** Some pi records leave `options.model` / `options.effort` empty; their transcript still records both. */
+/** Antigravity keeps the chosen model and effort together in the ACP resume cursor (`model-effort`). */
+function antigravityCursorInfo(handle: Record<string, unknown> | null): { model: string | null; effort: string | null } {
+  const none = { model: null, effort: null }
+  if (!handle || cleanText(handle.agent) !== 'antigravity') return none
+  const raw = cleanText(handle.resumeCursor)
+  if (!raw) return none
+  let cursor: unknown
+  try {
+    cursor = JSON.parse(raw)
+  } catch {
+    return none
+  }
+  if (!cursor || typeof cursor !== 'object') return none
+  const value = cleanText((cursor as Record<string, unknown>).model)
+  if (!value) return none
+  const match = /^(.*)-(xhigh|high|medium|low|max)$/.exec(value)
+  if (!match) return { model: value, effort: null }
+  return { model: cleanText(match[1]), effort: match[2] }
+}
+
+/** Some pi / antigravity records leave `options.model` / `options.effort` empty; their handle/cursor still records both. */
 function transcriptInfoFromHandleChain(raw: unknown): { model: string | null; effort: string | null } {
   const none = { model: null, effort: null }
   let chain = raw
@@ -255,10 +275,17 @@ function transcriptInfoFromHandleChain(raw: unknown): { model: string | null; ef
     const handle = entry && typeof entry === 'object' && entry.handle && typeof entry.handle === 'object'
       ? entry.handle as Record<string, unknown>
       : null
+    let found: { model: string | null; modelAt: number; effort: string | null; effortAt: number } = {
+      model: null, modelAt: 0, effort: null, effortAt: 0,
+    }
     const nativeId = cleanText(handle?.nativeId)
-    if (!nativeId || !nativeId.toLowerCase().endsWith('.jsonl') || seen.has(nativeId)) continue
-    seen.add(nativeId)
-    const found = transcriptInfo(nativeId)
+    if (nativeId && nativeId.toLowerCase().endsWith('.jsonl') && !seen.has(nativeId)) {
+      seen.add(nativeId)
+      found = transcriptInfo(nativeId)
+    }
+    const cursor = antigravityCursorInfo(handle)
+    if (cursor.model && !found.model) found.model = cursor.model
+    if (cursor.effort && !found.effort) found.effort = cursor.effort
     if (found.model && (!bestModel || endsLater(found.modelAt, bestModel, i))) {
       bestModel = { model: found.model, at: found.modelAt, order: i }
     }

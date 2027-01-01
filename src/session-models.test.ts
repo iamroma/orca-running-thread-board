@@ -151,10 +151,28 @@ test('session model falls back to the pi transcript when options.model is empty'
     insert.run('s-pi-gone', JSON.stringify({
       provider: 'pi', options: {}, providerHandleChain: handle(join(dir, 'missing.jsonl')),
     }))
+    insert.run('s-agy', JSON.stringify({
+      provider: 'antigravity',
+      providerHandleChain: [{
+        handle: {
+          transport: 'acp', agent: 'antigravity', nativeId: 'agy-uuid',
+          resumeCursor: JSON.stringify({ v: 1, auth: 'agy-login', model: 'gemini-4-neon-high', mcp: [] }),
+        },
+      }],
+    }))
+    insert.run('s-agy-plain', JSON.stringify({
+      provider: 'antigravity',
+      providerHandleChain: [{
+        handle: {
+          transport: 'acp', agent: 'antigravity', nativeId: 'agy-plain',
+          resumeCursor: JSON.stringify({ v: 1, model: 'gemini-4-neon' }),
+        },
+      }],
+    }))
     db.close()
 
     const reader = createSessionModelReader({ dbPath, log: () => {} })
-    const found = await reader.get(['s-pi-fallback', 's-pi-direct', 's-pi-tail', 's-pi-gone'])
+    const found = await reader.get(['s-pi-fallback', 's-pi-direct', 's-pi-tail', 's-pi-gone', 's-agy', 's-agy-plain'])
     assert.deepEqual(found['s-pi-fallback'], {
       provider: 'pi',
       model: 'easyrouter-agent/deepseek-v4.1-flash',
@@ -174,6 +192,17 @@ test('session model falls back to the pi transcript when options.model is empty'
       createdAt: null,
     }, 'model_change / thinking_level_change at the tail are found')
     assert.deepEqual(found['s-pi-gone'], { provider: 'pi', model: null, createdAt: null })
+    assert.deepEqual(found['s-agy'], {
+      provider: 'antigravity',
+      model: 'gemini-4-neon',
+      effort: 'high',
+      createdAt: null,
+    }, 'antigravity model / effort fallback from the resume cursor')
+    assert.deepEqual(found['s-agy-plain'], {
+      provider: 'antigravity',
+      model: 'gemini-4-neon',
+      createdAt: null,
+    })
     reader.close?.()
   } finally {
     rmSync(dir, { recursive: true, force: true })
