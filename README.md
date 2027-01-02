@@ -1,6 +1,6 @@
 # orca-running-thread-board
 
-> **English quickstart** — `orca-running-thread-board` is an Orca sidebar plugin that shows a live, hierarchical board of Orca bots, sessions, and workers (including nested workers), with agent and model labels. The direct-workspace group stays on top and is split by project / worktree (same-name workspaces show their path), with bots below; every group shows a `Running / Waiting / Needs you` summary. The board is rebuilt from Orca on every refresh, so finished tasks appear even if nobody was watching; finished tasks stay for 7 days while unfinished ones stay until they end. It only reads local Orca data and makes no network requests. Zero npm dependencies; requires Orca >= 1.4.248 (plugin API 1). Install with `orca plugin install iamroma/orca-running-thread-board@v1.0.0` (or without the version for the latest `vX.Y.Z` tag), then approve the trusted-worker plugin. Open it from the right sidebar as `运行线程 · Threads`. It is in English unless your system's first language is Chinese; the `EN` / `中` button at the top right switches, and the choice is remembered. It opens on `All` (an overview status board grouped by Needs you / Running / Waiting / Done, with `All / 24h / 1h` filtering and side-by-side clickable Bot/workspace and session icons); click a tile to drill into a single status, or the selected tile again for the whole tree, and expand groups with the chevrons or the top-right expand-all button. Licensed under MIT.
+> **English quickstart** — `orca-running-thread-board` is an Orca sidebar plugin that shows a live, hierarchical board of Orca bots, sessions, and workers (including nested workers), with agent and model labels. The direct-workspace group stays on top and is split by project / worktree (same-name workspaces show their path), with bots below; every group shows a `Running / Waiting / Needs you` summary. The board is rebuilt from Orca on every refresh, so finished tasks appear even if nobody was watching; finished tasks stay for 7 days while unfinished ones stay until they end. It only reads local Orca data and makes no network requests. Zero npm dependencies; requires Orca >= 1.4.248 (plugin API 1). Install with `orca plugin install iamroma/orca-running-thread-board@v1.1.0` (or without the version for the latest `vX.Y.Z` tag), then approve the trusted-worker plugin. Open it from the right sidebar as `运行线程 · Threads`. It is in English unless your system's first language is Chinese; the `EN` / `中` button at the top right switches, and the choice is remembered. It opens on `All` (an overview status board grouped by Needs you / Running / Waiting / Done, with `1h / 12h / 24h / All` filtering and side-by-side clickable Bot/workspace and session icons); click a tile to drill into a single status, or the selected tile again for the whole tree, and expand groups with the chevrons or the top-right expand-all button. Licensed under MIT.
 
 ![把精力留给等你的事：运行线程看板分层显示运行中与等你处理的任务](images/cover.png)
 
@@ -17,11 +17,11 @@ Orca 侧栏插件「运行线程看板 · Running Thread Board」：实时、分
 要求 Orca `>= 1.4.248`（pluginApi 1），无外部 npm 依赖、无网络请求。
 
 ```sh
-orca plugin install iamroma/orca-running-thread-board@v1.0.0   # 固定到 v1.0.0 tag 对应的确切提交
+orca plugin install iamroma/orca-running-thread-board@v1.1.0   # 固定到 v1.1.0 tag 对应的确切提交
 orca plugin install iamroma/orca-running-thread-board          # 安装最新 vX.Y.Z tag，同样钉到确切 commit
 ```
 
-插件以 `execution: "trusted-worker"` 运行独立 Node 进程，安装时会先要求审批：不带审批时命令返回 `approval_required`（exit code 3）并列出将授予的权限与指纹，按提示用 `orca plugin install iamroma/orca-running-thread-board@v1.0.0 --approve <fingerprint>` 重跑即可。
+插件以 `execution: "trusted-worker"` 运行独立 Node 进程，安装时会先要求审批：不带审批时命令返回 `approval_required`（exit code 3）并列出将授予的权限与指纹，按提示用 `orca plugin install iamroma/orca-running-thread-board@v1.1.0 --approve <fingerprint>` 重跑即可。
 
 声明权限仅 `storage:own`（保存 Worker 归属缓存、主题与语言选择、视图偏好、固定会话与已读记录）与 `workspace:write`（只用于点击任务时打开 / 聚焦对象）；数据只读本机 Orca，无网络请求。安装后在 Orca 右侧栏插件里打开「运行线程 · Threads」面板。
 
@@ -39,13 +39,13 @@ Bot                        ← 按最早任务创建时间排下面
 └─ 会话 → Worker → 子 Worker
 ```
 
-- **顶部五格统计**：按「先总后分」排列为 `总览`（默认首页，下方是整个看板最近一次活动的时间，有任务在跑就是 `刚刚`）、`等你处理`（大于 0 时数字变琥珀色，并显示最久等待时长）、`运行中`、`等待中`、`已完成`。`总览` 为 4 个状态的聚合态势看板，其余四格为单状态专属视图（会话与各层 Worker 各自计入，互不重叠）；点一格切换视图，选中的格子带底色和边框，再点一次显示完整的树。`已完成` 下方的 `未读 N` 是完成后还没看过的条数。
+- **顶部五格统计**：按「先总后分」排列为 `总览`（默认首页，下方是整个看板最近一次活动的时间，有任务在跑就是 `刚刚`）、`等你处理`（大于 0 时数字变琥珀色，并显示最久等待时长）、`运行中`、`等待中`、`已完成`。`总览` 为 4 个状态的聚合态势看板，其余四格为单状态专属视图（会话与各层 Worker 各自计入，互不重叠）；点一格切换视图，选中的格子带底色和边框，再点一次显示完整的树；鼠标悬停格子时轻微上浮并出现浅阴影。`已完成` 下方的 `未读 N` 是完成后还没看过的条数。
 - **一条任务两行**：第一行是名称，第二行左边是 agent 和模型，右边是状态和时间；等待原因另起一行。在「全局看板」中，每个会话左侧并排显示「Bot / 项目归属图标 + 会话图标」，两个图标都可独立点击直达对应对象，无需额外文字占行。运行中是计时，等待类是等了多久，已完成是 `2 小时前` / `昨天 15:20`；悬停看准确时间和耗时。
 - **右上角两个按钮**：中文 / 英文切换（系统首选语言是中文时默认中文，否则默认英文，会记住选择；任务名等你自己的内容不翻译）、深色 / 浅色切换（默认浅色，会记住选择）。
-- **列表标题右侧**：时间范围三档切换（在「全局看板」里提供 `全部 / 24h / 1h`）、搜索与按 Agent 筛选、「全部展开 / 全部折叠」，都只作用于列表。
+- **列表标题右侧**：时间范围切换（在「全局看板」里提供 `1h / 12h / 24h / 全部`，默认 `全部`）、搜索与按 Agent 筛选、「全部展开 / 全部折叠」，都只作用于列表。
 - **分组只占一行**：Bot、直接工作区（含项目 / 文件夹组）只显示名称，图标上的圆点是里面最紧急的状态，折叠时也看得出有没有事等你；鼠标停在名称上可看 `运行中 N · 等待中 N · 等你处理 N`（会话与各层 Worker 各自计入）。同名文件夹会多一行路径用来区分。
 - **连接线**：从上级图标连到每个下级图标，看得出谁派生了谁。行右侧的数字是里面有几个会话（分组）或 Worker（任务），点它展开 / 折叠。
-- **颜色**：任务行默认不显示底色，鼠标悬停时显示临时灰色背景。图标右下角的圆点是状态：橙色等你处理、蓝色运行中、灰色空心等待中，排队中和已完成没有圆点。类型用小图标的颜色和形状区分：Bot 紫、会话青绿、Worker 洋红、工作区灰。
+- **颜色**：任务行默认不显示底色，鼠标悬停时轻微上浮并出现临时灰色背景和浅阴影。图标右下角的圆点是状态：橙色等你处理、蓝色运行中、灰色空心等待中，排队中和已完成没有圆点。类型用小图标的颜色和形状区分：Bot 紫、会话青绿、Worker 洋红、工作区灰。
 
 ### 常用操作
 
@@ -56,7 +56,7 @@ Bot                        ← 按最早任务创建时间排下面
 | 看哪些等得太久、该回头看了 | 点顶部「等待中」：等得最久的在最上面，每条写明在等什么、属于哪个 Bot；想只看某个 Bot，搜它的名字。 |
 | 一眼查有没有事等你 | 看顶部「等你处理」的琥珀色数字，点一下就只剩这些任务并自动展开。 |
 | 打开 Bot、工作区或某个会话 / Worker | 在全局看板中，每行左侧并排的 Bot 头像 / 项目工作区图标、会话图标以及整行均可直接点击：点 Bot 头像打开 Bot 聊天，点项目/工作区图标打开工作区，点会话图标或整行打开对应会话/Worker。 |
-| 一眼感知全局各状态任务 | 打开面板默认进入「总览 · 全局看板」，按 `等你处理 → 运行中 → 等待中 → 已完成` 四个可折叠分区汇总展示；右上角可一键在 `全部 / 24h / 1h` 之间切换，当时间筛选藏起旧任务时分区右侧会出现 `全部 N →` 一键跳转到对应全量视图。 |
+| 一眼感知全局各状态任务 | 打开面板默认进入「总览 · 全局看板」，按 `等你处理 → 运行中 → 等待中 → 已完成` 四个可折叠分区汇总展示；右上角可一键在 `1h / 12h / 24h / 全部` 之间切换，当时间筛选藏起旧任务时分区右侧会出现 `全部 N →` 一键跳转到对应全量视图。 |
 | 时刻关注某个会话 | 鼠标移到会话上，点右侧的图钉固定到上方；切换格子、搜索、滚动时都一直显示，再点一次图钉取消。 |
 | 看完整的树 | 再点一次已选中的格子。 |
 | 离开回来后找刚完成的 | 点顶部「已完成」：按完成时间从新到旧分段列出，每个会话一条，Worker 收在里面。带蓝点的是完成后还没看过的，格子上的 `未读 N` 是条数；点「只看未读」只留下这些，点开它或点「全部标为已读」后消失。 |
@@ -76,11 +76,11 @@ Bot                        ← 按最早任务创建时间排下面
 
 - **Bot**（根）：只显示当前有会话或 Worker 可展示的 Bot；头像使用 Orca 里该 Bot 设置的真实头像（上传图片 / mascot / emoji），读取不到时才回退名称首字。
 - **会话**（第二层）：Bot 的 chat 线程 / `orcaSessionId`，或直接工作区里的普通 agent 会话；名称下面显示会话的 agent 与模型，例如 `pi · easyrouter-agent/deepseek-v4.1-flash`（位置作为尾部信息保留，通用空位置会省略）。
-- **Worker**（第三层，可递归）：该会话派生的 Orca orchestration Worker；Worker 再派生的子 Worker 继续嵌套；名称下面显示 `<provider> · <model>`。
+- **Worker**（第三层，可递归）：该会话派生的 Orca orchestration Worker；Worker 再派生的子 Worker 继续嵌套；名称下面显示 `<provider> · <model>`。Antigravity 会话还会把 provider 内部的子智能体（`<subagentDescriptor.role>`）和正在运行的后台命令（命令摘要）显示为会话下的子行，分别带 `子智能体` / `后台命令` 标记。
 - **直接工作区（非 Bot）**：会话收在默认折叠的「直接工作区」下。同一 Git 项目的工作区归在项目名下，例如 `jira-bug-extension → main → 会话`。项目只有一个同名工作区时省去重复的项目层。
 - **状态汇总**：在 Bot 与直接工作区（含项目 / 文件夹组）名称的悬停提示里：`运行中 N · 等待中 N · 等你处理 N`，会话与各层 Worker 各自计入，不受筛选影响。
-- **打开面板**：第一次打开时选中「总览 · 全部」全局看板；之后沿用上次选的格子和时间范围（`全部 / 24h / 1h`）；搜索条件和「只看未读」不记。
-- **默认折叠**：完整的树里所有可展开节点默认折叠，可用任务列表标题右侧的按钮一键全部展开 / 全部折叠。
+- **打开面板**：第一次打开时选中「总览 · 全部」全局看板；之后沿用上次选的格子和时间范围（`1h / 12h / 24h / 全部`）；搜索条件和「只看未读」不记。
+- **默认折叠**：离开总览后的完整树里所有可展开节点默认折叠，可用任务列表标题右侧的按钮一键全部展开 / 全部折叠；总览看板本身默认展开所有会话下的 Worker / 子智能体 / 后台命令。
 
 不包含：agent 内部子代理（例如 Claude Code Task 工具）、其他机器 / 配对服务器、远程主机。
 
@@ -146,11 +146,11 @@ Bot                        ← 按最早任务创建时间排下面
   - 与状态筛选、「只看未读」叠加；结果自动展开并保留上级，搜索框里的条数不含只为保留层级而显示的上级。选中某一格时只在那一格里找，没有结果时可点「在全部任务里找」。顶部五格始终是总数。
   - 点右侧的漏斗暂停：条件不生效但内容保留，再点一次恢复；暂停时改关键词或换 Agent 会自动恢复。
   - 条件不保存，关闭搜索即清空，并恢复原来的折叠状态。
-- **固定会话**：鼠标移到会话上，点右侧的图钉即可固定，最多 10 个，最近固定的在前，不随状态变化。固定区在统计下方，和任务列表一样用灰色细框框出，每个会话一行：左侧显示所属 Bot 头像或项目图标（无图标时回退文件夹 / 会话图标），同一行依次是名称、位置、状态和时间；状态圆点紧挨状态文字并使用对应状态的颜色（等你处理琥珀、运行中蓝色、等待中灰色空心、已完成灰色、未读高亮），时间按列向左对齐；最右边是取消固定按钮（悬停加深，可随时取消）。数量多时在区内滚动，最高占面板的三成。点行打开；取消固定后从固定区消失。固定的会话仍留在下方列表里，带蓝色图钉。它不受 7 天保留期限制：超过后只在固定区显示，不进列表，也不计入任何数字。会话在 Orca 里找不到时显示「已不在 Orca 中」，由你自己取消。只能固定会话，不能固定 Bot 和 Worker。
-- **总览 · 全局看板**（默认首页）：按 `等你处理 → 运行中 → 等待中 → 已完成` 四个固定纵向可折叠分区汇总展示全部任务，始终保留 4 个分区头（0 条时显示轻量占位，一眼确认已清空），有任务的分区默认展开、区内按最新活动从新到旧排列。
-  - **会话聚合与紧急提级**：每个会话按自身主状态在对应分区出现一次，其子 Worker 收纳在会话折叠按钮内可就地展开；若进行中会话下存在处于「等你处理」的子 Worker，会额外提级到「等你处理」分区并标出 `子 Worker` 与所属会话名，确保不漏看。无所属会话的孤立 Worker 按自身状态归区（孤立排队中归入「运行中」并标 `排队中`）。
+- **固定会话**：鼠标移到会话上，点右侧的图钉即可固定，最多 10 个，最近固定的在前，不随状态变化。固定区在统计下方，显示为始终浮起的强调卡片（蓝色浅边框、淡底色和柔和阴影），比普通列表更醒目；每个会话一行：左侧显示所属 Bot 头像或项目图标（无图标时回退文件夹 / 会话图标），同一行依次是名称、位置、状态和时间；状态圆点紧挨状态文字并使用对应状态的颜色（等你处理琥珀、运行中蓝色、等待中灰色空心、已完成灰色、未读高亮），时间按列向左对齐；鼠标悬停在某个固定会话行上时该行轻微上浮并出现浅阴影；最右边是取消固定按钮（悬停加深，可随时取消）。数量多时在区内滚动，最高占面板的三成。点行打开；取消固定后从固定区消失。固定的会话仍留在下方列表里，带蓝色图钉。它不受 7 天保留期限制：超过后只在固定区显示，不进列表，也不计入任何数字。会话在 Orca 里找不到时显示「已不在 Orca 中」，由你自己取消。只能固定会话，不能固定 Bot 和 Worker。
+- **总览 · 全局看板**（默认首页）：按 `等你处理 → 运行中 → 等待中 → 已完成` 四个可折叠状态分区汇总展示，只显示当前时间范围内有任务的分区，空状态分区直接隐藏；全部为空时显示空状态提示。有任务的分区默认展开、区内按最新活动从新到旧排列。
+  - **浮动状态卡片与紧急提级**：每个有任务的状态分区是一个随状态浅色边框和淡底色区分的圆角卡片（等你处理琥珀、运行中蓝色、等待中灰色、已完成淡灰），默认平放，鼠标移到卡片上时才轻微上浮并出现柔和阴影；内部任务保持原有层级。每个会话按自身主状态在对应分区出现一次，其子 Worker、Antigravity 子智能体和后台命令默认全部展开在会话下方，也可点折叠按钮收起；若进行中会话下存在处于「等你处理」的子 Worker，会额外提级到「等你处理」分区并标出 `子 Worker` 与所属会话名，确保不漏看。无所属会话的孤立 Worker 按自身状态归区（孤立排队中归入「运行中」并标 `排队中`）。
   - **双图标并排直达**：每个任务左侧并排展示「Bot 头像 / 项目工作区图标」与「会话 / Worker 图标」，两枚图标及整行均可独立点击（点 Bot 头像开 Bot 聊天、点项目/工作区图标开工作区、点会话图标开会话），悬停图标可看完整归属名称，省去冗余文字行且不影响按 Bot / 项目名搜索。
-  - **三档时间筛选与跨 Tab 联动**：列表右上角支持一键切换 **`全部`（默认） / `24h` / `1h`**。`全部` 下「已完成」超过 5 条时默认展示最新 5 条并提供「展开其余 N 条」按钮；切到 `24h` / `1h` 时按严格滚动时间窗口过滤，当某状态存在窗口外的全量任务时，分区头或空分区会自动露出 `全部 N →` / `查看全部 N →` 一键直达对应单状态视图。开启搜索或按 Agent 筛选时在分区内原地过滤并自动隐藏 0 命中空分区。顶部「总览」格数字严格等于下方 4 个分区聚合总数，下方时间显示整个看板最近一次活动。
+  - **四档时间筛选与跨 Tab 联动**：列表右上角按 `1h / 12h / 24h / 全部` 排列，支持一键切换（默认 `全部`）。`全部` 下「已完成」超过 5 条时默认展示最新 5 条并提供「展开其余 N 条」按钮；切到 `1h` / `12h` / `24h` 时按严格滚动时间窗口过滤，当某状态存在窗口外的全量任务时，显示中的分区头会自动露出 `全部 N →` 一键直达对应单状态视图。开启搜索或按 Agent 筛选时在分区内原地过滤并自动隐藏 0 命中空分区。顶部「总览」格数字严格等于下方 4 个分区聚合总数，下方时间显示整个看板最近一次活动。
 - **等待中列表**：点「等待中」后按最新等待在前排列，分为 1 天内 / 1–3 天 / 3 天以上，每段里面也是最新的等待在前。时间分段下面按树形结构缩进会话，和其他视图一致；每个会话一条，名称下面注明所属 Bot 和 agent，等待原因单独成行（超过约 78 字的部分不显示）。
 - **已完成列表**：点「已完成」后按完成时间从新到旧，分为最近 1 小时 / 今天 / 昨天 / 更早（更早默认收起），时间分段下面同样按树形结构缩进会话；每个已完成的会话一条，注明所属 Bot，或所属项目 › 工作区，其 Worker 收在里面；没有所属会话的 Worker 单独一条；会话还没结束时，里面已完成的 Worker 不列出，所以条数会小于格子上的数字。
 - **未读标记**：会话完成后没有从看板点开过，名称前有蓝点；「只看未读」只列出这些，看过一条就少一条，离开「已完成」后自动关闭；看过后又跑了一轮会重新标记。直接在 Orca 里打开的会话插件无从得知，可用「全部标为已读」清除；搜索或筛选时，它只标记当前列出的。首次使用时，已有的完成任务都算看过。
@@ -172,6 +172,8 @@ Bot                        ← 按最早任务创建时间排下面
 - `orca orchestration worker-show --dispatch <id> --json --full`：有界、带缓存地检查活跃 Worker 的 `observation.agentWait`。
 - Bot 头像（只读）：读取 `~/.orca/bots/*/bot.json` 的 `avatar`；上传头像读取同目录 `avatar.png`，mascot 头像读取 Orca 安装目录 `app.asar.unpacked/out/renderer/assets/` 里对应的 SVG，emoji 直接显示；面板按需请求头像并只在内存中缓存，找不到时回退名称首字。
 - 项目图标（只读）：读取 Orca 本地 `profiles/local-default/profile-state.db` 中 `repos` / `projects` 文档的 `repoIcon`（emoji 或图片 data URL），按仓库 ID 与项目 `sourceRepoIds` 映射到直接工作区下的项目分组行；读取失败时继续显示文件夹图标。
+- Worker 后台命令：`orca orchestration worker-list --full` 的 `projection.stage.backgroundWait.commands` 与 `since` 会作为该 Worker 下的 `后台命令` 子行显示（运行中，从 `since` 开始计时）；`orca orchestration worker-show` 的等待状态之外，不额外读取或修改 Worker 数据。
+- Antigravity 子任务（只读）：按会话记录里的 `providerHandleChain[].handle.nativeId` 在 `agy-sessions/*/brain/<nativeId>/.system_generated/` 中读取：`subagents/*.json` 提供子智能体角色与存活状态；`logs/transcript.jsonl` 跟踪正在运行的后台命令（开始、取消、完成通知），增量读取并缓存。其它 provider 不受影响。
 - 本地 Orca 会话记录数据库（只读）：`$ORCA_USER_DATA_PATH/agent-session-domain.db`（macOS 为 `~/Library/Application Support/Orca/agent-session-domain.db`）中的 `agent_session_records(session_id, record_json)`。使用 Node 26 内置 `node:sqlite` 的 `DatabaseSync(..., { readOnly: true })`，通过 SQL `json_extract` 读取 `$.provider` 与 `$.options.model`（含 `$.model` 兜底），供看板上的会话和已结束的 Worker 显示 agent/model。当 `options.model` 为空且 `providerHandleChain` 指向本地 pi `.jsonl` 记录时，会只读查看文件开头/结尾的 `model_change` 作为模型兜底。按 sessionId 缓存，命中 TTL 20 秒、缺失 10 秒；不会在每 2 秒轮询里反复打开或扫描数据库。找不到 DB / `node:sqlite` 不可用 / 数据库忙或锁住 / JSON 损坏时只记一次日志并降级为只显示 agent，绝不影响看板其他数据。
 
 不会调用 `orchestration check` / `send` / `worker-start` / `worker-stop` 等任何写操作；数据收集路径只读，也从不写入 Orca 数据库。
@@ -185,7 +187,7 @@ Bot                        ← 按最早任务创建时间排下面
   - `panel.theme.v1`：面板主题选择（`light` / `dark`）；读不到时使用浅色。
   - `panel.lang.v1`：面板语言选择（`zh` / `en`）；没选过或读不到时，系统首选语言是中文就用中文，否则用英文。
   - `panel.reviewed.v1`：已读记录，只有一个时间点（在它之前完成的都算看过）和之后逐条看过的会话 ID 与时间；超过 8 天的自动清除。
-  - `panel.view.v1`：上次选的格子与总览时间范围（`all` / `24h` / `1h`），自动兼容旧版本缓存；没有记录或读不到时是「总览 · 全部」。
+  - `panel.view.v1`：上次选的格子与总览时间范围（`1h` / `12h` / `24h` / `all`），自动兼容旧版本缓存；没有记录或读不到时是「总览 · 全部」。
   - `panel.pins.v1`：固定的会话，只有会话 ID 和固定时的名称，最多 10 条。
 - `workspace:write`：仅用于点击打开时调用宿主 `workspace.open` / `terminal.focus`。
 
