@@ -9,6 +9,7 @@ import type {
   ProjectIcon,
   WaitItemInfo,
   WaitItemTarget,
+  WorkerVariant,
 } from './protocol.ts'
 import type { Observation, ObservedSession, ObservedWorker } from './collector.ts'
 import { agentModelLabel, botAvatarColor, botInitial } from './collector.ts'
@@ -34,6 +35,7 @@ export type BoardNode = {
   waitItems: WaitItemInfo[]
   avatar: string | null
   projectIcon: ProjectIcon | null
+  variant: WorkerVariant | null
   where: string | null
   agentLabel: string | null
   /** Real task/session creation time used for stable chronological ordering. */
@@ -82,6 +84,7 @@ function makeNode(partial: Partial<BoardNode> & { id: string; kind: NodeKind; na
     waitItems: [],
     avatar: null,
     projectIcon: null,
+    variant: null,
     where: null,
     agentLabel: null,
     createdAt: 0,
@@ -260,6 +263,7 @@ export function buildBoard(
       status: worker.status,
       waitNote: worker.waitNote,
       agentLabel: worker.agentLabel,
+      variant: worker.variant ?? null,
       createdAt: positive(worker.createdAt) ?? startedAt ?? now,
       activityAt: finishedAt ?? positive(Math.max(startedAt ?? 0, worker.activityAt ?? 0)) ?? positive(worker.createdAt),
       startedAt,
@@ -404,6 +408,7 @@ export function buildSnapshot(board: Board, now: number): BoardSnapshot {
       view.avatarColor = botAvatarColor(node.botId ?? node.name)
       if (node.avatar) view.avatar = node.avatar
     }
+    if (node.variant) view.variant = node.variant
     if (node.projectIcon) view.projectIcon = node.projectIcon
     return view
   }

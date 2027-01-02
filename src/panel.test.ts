@@ -754,16 +754,16 @@ test('总览 Tab 展示 4 状态全局看板：默认全部（已完成超 5 条
   assert.ok(els['list-bar']!.innerHTML.includes('>全局看板<'))
   assert.deepEqual(
     [...els['list-bar']!.innerHTML.matchAll(/data-range="([^"]+)"[^>]*aria-pressed="(true|false)"/g)].map((m) => `${m[1]}:${m[2]}`),
-    ['all:true', '24h:false', '1h:false'],
-    '展示 全部 / 24h / 1h 三档切换且默认 全部',
+    ['1h:false', '12h:false', '24h:false', 'all:true'],
+    '展示 1h / 12h / 24h / 全部 四档切换且默认 全部',
   )
   // 全部模式下：已完成有 7 条，默认先展最新 5 条，其余 2 条收在「展开其余 2 条（共 7 条）」按钮中；无截断不显示 sec-more
   assert.deepEqual(shown(), [
     'recent:waiting', 'w:sub-wait', 's:wait-2h', 's:wait-10d',
-    'recent:working', 's:run', 'w:orphan-q',
+    'recent:working', 's:run', 'w:run', 'w:sub-wait', 'w:sub-done', 'w:orphan-q',
     'recent:waiting_external', 's:hold-30h',
-    'recent:done', 's:20m', 's:5h', 's:16h', 's:d4', 's:d5',
-  ], '默认全部模式保留超过 7 天的等待任务，已完成先展最新 5 条')
+    'recent:done', 's:20m', 'w:20m', 'w:old', 's:5h', 's:16h', 's:d4', 's:d5',
+  ], '默认全部模式且 Worker 默认展开，保留超过 7 天的等待任务，已完成先展最新 5 条')
   assert.ok(els.tree!.innerHTML.includes('展开其余 2 条（共 7 条）') && !els.tree!.innerHTML.includes('sec-more'))
   assert.ok(els.tree!.innerHTML.includes('<span class="promoted-tag">子 Worker</span>') && els.tree!.innerHTML.includes('<div class="unit-origin" title="s:run">s:run</div>'))
   assert.ok(els.tree!.innerHTML.includes('<span class="ico-pair"><button class="ico avatar owner-ico ico-btn" type="button" tabindex="-1" data-action="view" data-id="bot:a" title="打开 发布助手 的聊天" aria-label="打开 发布助手 的聊天">发</button><button class="ico ico-btn ico-session" type="button" tabindex="-1" data-action="view" data-id="s:run"'), 'Bot 头像与会话图标均独立可点击')
@@ -776,7 +776,10 @@ test('总览 Tab 展示 4 状态全局看板：默认全部（已完成超 5 条
   press({ stub: 'expandDone' })
   assert.ok(shown().includes('s:d6') && shown().includes('s:d7') && !els.tree!.innerHTML.includes('sec-show-all'))
 
-  // 展开会话内的子 Worker
+  // 会话内的子 Worker 默认展开，折叠后可再展开
+  assert.ok(shown().includes('w:run') && shown().includes('w:sub-done'))
+  press({ toggle: 's:run' })
+  assert.ok(!shown().includes('w:run') && !shown().includes('w:sub-done'))
   press({ toggle: 's:run' })
   assert.ok(shown().includes('w:run') && shown().includes('w:sub-done'))
 
@@ -785,19 +788,22 @@ test('总览 Tab 展示 4 状态全局看板：默认全部（已完成超 5 条
   assert.deepEqual(shown(), [
     'recent:waiting', 'w:sub-wait', 's:wait-2h',
     'recent:working', 's:run', 'w:run', 'w:sub-wait', 'w:sub-done', 'w:orphan-q',
-    'recent:done', 's:20m', 's:5h', 's:16h',
+    'recent:done', 's:20m', 'w:20m', 'w:old', 's:5h', 's:16h',
   ], '24h 截断超 24h 的等待与已完成，保持 s:run 手动展开')
   const html24h = els.tree!.innerHTML
-  assert.ok(html24h.includes('data-id="recent:waiting_external"') && html24h.includes('近 24h 无 ·') && html24h.includes('查看全部 1 →'))
+  assert.ok(!html24h.includes('data-id="recent:waiting_external"'), '该时间范围没有任务的状态分区不显示')
   assert.ok(html24h.includes('全部 3 →') && html24h.includes('全部 7 →'))
-  const workingBlock = html24h.slice(html24h.indexOf('data-id="recent:working"'), html24h.indexOf('data-id="recent:waiting_external"'))
+  const workingBlock = html24h.slice(html24h.indexOf('data-id="recent:working"'), html24h.indexOf('data-id="recent:done"'))
   assert.ok(!workingBlock.includes('sec-more'), '运行中没有溢出时不显示多余链接')
   assert.equal(tile(), '7,刚刚')
 
+  // 切到 12h
+  pickRange(press, '12h')
+  assert.ok(shown().includes('s:20m') && shown().includes('s:5h') && !shown().includes('s:16h') && !shown().includes('s:wait-10d'))
   // 切到 1h
   pickRange(press, '1h')
   assert.ok(!shown().includes('s:wait-2h') && !shown().includes('s:5h') && shown().includes('s:20m') && shown().includes('w:sub-wait'))
-  assert.ok(els.tree!.innerHTML.includes('近 1h 无 ·'))
+  assert.ok(!els.tree!.innerHTML.includes('近 1h 无') && !els.tree!.innerHTML.includes('data-id="recent:waiting_external"'))
   assert.equal(tile(), '4,刚刚')
 
   // 跨 Tab 联动跳转：点「全部 7 →」直达「已完成」全量 Tab
@@ -845,9 +851,9 @@ test('总览看板运行中分区内：最近开始的排最前，会话随里�
   `, context)
   assert.deepEqual(rows(), ['recent:working', 's:5m', 's:30m', 's:90m', 'recent:done', 's:done'])
   vm.runInContext("applySnapshot(board([leaf('w:new', 'worker', 'working', 2)]))", context)
-  assert.deepEqual(rows(), ['recent:working', 's:90m', 's:5m', 's:30m', 'recent:done', 's:done'])
+  assert.deepEqual(rows(), ['recent:working', 's:90m', 'w:new', 's:5m', 's:30m', 'recent:done', 's:done'])
   vm.runInContext("applySnapshot(board([{ ...leaf('w:queued', 'worker', 'queued', 0), createdAt: ago(1) }]))", context)
-  assert.deepEqual(rows(), ['recent:working', 's:90m', 's:5m', 's:30m', 'recent:done', 's:done'], '排队的子 Worker 按创建时间带动所属会话顶上去')
+  assert.deepEqual(rows(), ['recent:working', 's:90m', 'w:queued', 's:5m', 's:30m', 'recent:done', 's:done'], '排队的子 Worker 按创建时间带动所属会话顶上去')
 })
 
 test('打开面板即选中「总览」默认全部；切到 24h 后超时自动滑出变为轻量空占位并露出全部跳转；再点一次回到折叠完整树', () => {
@@ -866,20 +872,20 @@ test('打开面板即选中「总览」默认全部；切到 24h 后超时自动
   assert.ok(/data-status="recent"[^>]*aria-pressed="true"/.test(els.head!.innerHTML))
   assert.ok(/data-active-at="\d+">昨天 12:30</.test(els.head!.innerHTML))
   assert.ok(els['list-bar']!.innerHTML.includes('data-range="all"'))
-  assert.ok(els.tree!.innerHTML.includes('<span>暂无</span>'), '全部模式下空分区显示「暂无」')
+  assert.ok(els.tree!.innerHTML.includes('data-id="recent:done"') && !els.tree!.innerHTML.includes('data-id="recent:waiting"'), '没有任务的状态分区不显示')
 
   // 切到 24h 并推进 1 小时，s 超过 24 小时滚动窗口
   pickRange(press, '24h')
   vm.runInContext('clock += 3_600_000; applySnapshot(snapshot)', context)
-  assert.deepEqual(rows(), [], '超过 24h 后滑出，4 个空分区头均无展开行')
-  assert.ok(els.tree!.innerHTML.includes('data-id="recent:done"') && els.tree!.innerHTML.includes('近 24h 无 ·') && els.tree!.innerHTML.includes('查看全部 1 →'))
-  assert.ok(els.tree!.innerHTML.includes('data-id="recent:waiting"') && els.tree!.innerHTML.includes('<span>近 24h 无</span>'))
+  assert.deepEqual(rows(), [], '超过 24h 后滑出，所有分区都没有任务')
+  assert.ok(els.tree!.innerHTML.includes('最近 24 小时没有活动') && els.tree!.innerHTML.includes('更长的时间范围'))
+  assert.ok(!els.tree!.innerHTML.includes('data-id="recent:'))
   press({ stub: 'status', status: 'recent' })
   assert.deepEqual(rows(), ['bot:a'])
   assert.ok(!/data-status="recent"[^>]* disabled/.test(els.head!.innerHTML), '没有 24h 活动时仍可点开')
 })
 
-test('记住上次选的格子和时间范围（all/24h/1h）：兼容旧存储迁移、搜索临时切换不记、无效内容用默认值', async () => {
+test('记住上次选的格子和时间范围（1h/12h/24h/all）：兼容旧存储迁移、搜索临时切换不记、无效内容用默认值', async () => {
   const board = `applySnapshot({ generatedAt: 1, stats: {}, roots: [{ id: 'bot:a', kind: 'bot', name: 'A', status: 'working', canView: true, children: [
     { id: 's:run', kind: 'session', name: 'S', status: 'working', canView: true, startedAt: Date.now(), children: [
       { id: 'w:run', kind: 'worker', name: 'W', status: 'working', canView: true, startedAt: Date.now(), children: [] }] },
@@ -906,7 +912,7 @@ test('记住上次选的格子和时间范围（all/24h/1h）：兼容旧存储�
   // 兼容旧版本存储的 range 值
   assert.equal((await reopen({ filter: 'recent', range: 'hour', recentView: 'opened', recentLayout: 'tree' })).view(), 'recent,1h', '旧 hour 映射为 1h')
   assert.equal((await reopen({ filter: 'recent', range: 'today' })).view(), 'recent,all', '旧 today 回落为默认 all')
-  assert.equal((await reopen({ filter: 'recent', range: '12h' })).view(), 'recent,all', '旧 12h 回落为默认 all')
+  assert.equal((await reopen({ filter: 'recent', range: '12h' })).view(), 'recent,12h', '12h 是有效时间范围')
   assert.equal((await reopen({ filter: 'recent', range: 'week' })).view(), 'recent,all', '旧 week 回落为默认 all')
 
   first.press({ stub: 'status', status: 'working' })
@@ -1457,6 +1463,26 @@ test('没选过语言时跟随系统首选语言，选过的始终优先', async
   assert.deepEqual(await open({ language: 'en-US', storedLang: 'zh' }), ['zh', false])
   assert.deepEqual(await open({ language: 'zh-CN', storedLang: 'en' }), ['en', true])
   assert.deepEqual(await open({ language: 'en-US', storedLang: 'fr' }), ['en', true])
+})
+
+test('子智能体与后台命令显示为会话下的子行并标明类型', () => {
+  const { context } = loadPanel()
+  const result = vm.runInContext(`(() => ({
+    subagent: nodeHtml({
+      id: 'worker:subagent:s1:sub', kind: 'worker', name: 'Data Sync Auditor', status: 'working',
+      agent: 'antigravity · gemini-4-neon · high', variant: 'subagent', canView: true, children: [],
+    }),
+    command: nodeHtml({
+      id: 'worker:command:s1:t1', kind: 'worker', name: 'sleep 10', status: 'working',
+      agent: 'antigravity · gemini-4-neon · high', variant: 'command', canView: true, children: [],
+    }),
+  }))()`, context) as Record<string, string>
+  assert.ok(result.subagent.includes('<span class="promoted-tag variant-subagent">子智能体</span>'))
+  assert.ok(result.subagent.includes('antigravity · gemini-4-neon · high'))
+  assert.ok(result.subagent.includes('class="agent-icon-img"'), '子智能体使用 provider 图标')
+  assert.ok(result.command.includes('<span class="promoted-tag variant-command">后台命令</span>'))
+  assert.ok(result.command.includes('<rect x="2" y="3" width="12" height="10"'), '后台命令使用终端图标')
+  assert.ok(!result.command.includes('class="agent-icon"'))
 })
 
 test('会话、Worker 显示对应 agent/provider 图标，项目分组显示 Orca 项目图标', () => {

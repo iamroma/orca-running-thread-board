@@ -2,6 +2,8 @@
 
 export type NodeKind = 'bot' | 'pseudo' | 'session' | 'worker'
 export type NodeStatus = 'working' | 'waiting' | 'waiting_external' | 'queued' | 'done'
+/** Provider-internal child work rendered as a Worker row: a subagent or a background command. */
+export type WorkerVariant = 'subagent' | 'command'
 
 /** The open Orca item that explains a session's wait note, addressable in the board. */
 export type WaitItemTarget = {
@@ -44,6 +46,8 @@ export type BoardViewNode = {
   where?: string | null
   /** Session/Worker agent label: `<provider> · <model>`, `<provider>` or `<model>` */
   agent?: string | null
+  /** Provider-internal worker subtype, when the row is not an Orca orchestration Worker. */
+  variant?: WorkerVariant | null
   /** Real task/session creation time (epoch ms) used for chronological ordering. */
   createdAt?: number | null
   /** Epoch milliseconds; only for ticking live nodes (workers/queued are omitted when unset). */

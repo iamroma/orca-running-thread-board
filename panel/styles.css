@@ -155,6 +155,7 @@ html:not([data-theme]) body { visibility: hidden; }
   font: inherit;
   line-height: 1.3;
   cursor: pointer;
+  transition: background .12s ease, transform .14s ease, box-shadow .14s ease, border-color .12s ease;
 }
 .tile.t-working { --tile-c: var(--rtb-run); }
 .tile.t-waiting { --tile-c: var(--rtb-wait); }
@@ -163,13 +164,39 @@ html:not([data-theme]) body { visibility: hidden; }
 .tile.t-recent .tile-sub { color: var(--rtb-muted); }
 .tile.t-done:not(.is-active) .tile-num { color: var(--rtb-muted); }
 .tile:disabled { cursor: default; color: var(--rtb-muted); }
-.tile:not(:disabled):hover { background: color-mix(in srgb, var(--tile-c) 14%, transparent); }
+.tile:not(:disabled):hover {
+  background: color-mix(in srgb, var(--tile-c) 14%, transparent);
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, #0f172a 7%, transparent),
+    0 6px 14px -6px color-mix(in srgb, #0f172a 18%, transparent);
+}
+html[data-theme="dark"] .tile:not(:disabled):hover {
+  box-shadow:
+    0 1px 2px color-mix(in srgb, #000 32%, transparent),
+    0 7px 16px -6px color-mix(in srgb, #000 50%, transparent);
+}
 /* Fill and border mean "selected" only; tasks waiting for the user just colour the text. */
 .tile.t-waiting.has-value .tile-num, .tile.t-waiting.has-value .tile-sub { color: var(--rtb-wait-text); }
-.tile.is-active, .tile.is-active:not(:disabled):hover {
+.tile.is-active {
   border-color: var(--tile-c);
   background: color-mix(in srgb, var(--tile-c) 26%, transparent);
   box-shadow: inset 0 0 0 1px var(--tile-c);
+}
+.tile.is-active:not(:disabled):hover {
+  border-color: var(--tile-c);
+  background: color-mix(in srgb, var(--tile-c) 26%, transparent);
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 0 0 1px var(--tile-c),
+    0 1px 2px color-mix(in srgb, #0f172a 7%, transparent),
+    0 6px 14px -6px color-mix(in srgb, #0f172a 18%, transparent);
+}
+html[data-theme="dark"] .tile.is-active:not(:disabled):hover {
+  box-shadow:
+    inset 0 0 0 1px var(--tile-c),
+    0 1px 2px color-mix(in srgb, #000 32%, transparent),
+    0 7px 16px -6px color-mix(in srgb, #000 50%, transparent);
 }
 .tile:focus-visible { outline: 1px solid color-mix(in srgb, #3b82f6 70%, transparent); outline-offset: 1px; }
 .tile-num { display: inline-flex; align-items: center; gap: 4px; height: 19px; font-size: 16px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
@@ -209,17 +236,59 @@ html[lang="en"] .tile-label { font-size: 10px; letter-spacing: -.02em; }
   background: color-mix(in srgb, var(--rtb-fg) 3%, transparent);
 }
 .p-list { flex: 1 1 auto; min-height: 0; margin: 8px; overflow: hidden; }
+/* The overview frame steps back so its floating status cards stay the focus. */
+.p-list:has(.status-section) {
+  border-color: color-mix(in srgb, var(--rtb-fg) 8%, var(--rtb-border));
+  background: color-mix(in srgb, var(--rtb-fg) 1.5%, transparent);
+}
 .p-list-bar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 7px; padding: 6px 8px 3px; }
 .p-list-bar .block-title { padding: 0; }
 .p-list-bar:empty { display: none; }
-/* One line each, as they take their room from the list. */
-.p-pins { gap: 4px; margin-top: 1px; padding: 6px; }
+/* One line each, as they take their room from the list. The pinned area is always a raised accent card. */
+.p-pins {
+  gap: 5px;
+  margin: 0;
+  padding: 8px 8px 7px;
+  border-color: color-mix(in srgb, var(--rtb-run) 24%, var(--rtb-border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--rtb-run) 3%, var(--rtb-card));
+  box-shadow:
+    0 1px 2px color-mix(in srgb, #0f172a 7%, transparent),
+    0 10px 24px -10px color-mix(in srgb, #0f172a 20%, transparent);
+}
+html[data-theme="dark"] .p-pins {
+  box-shadow:
+    0 1px 2px color-mix(in srgb, #000 34%, transparent),
+    0 12px 26px -10px color-mix(in srgb, #000 56%, transparent);
+}
+.p-pins > .block-title { color: color-mix(in srgb, var(--rtb-run) 58%, var(--rtb-fg)); }
+.p-pins > .block-title b { color: color-mix(in srgb, var(--rtb-run) 68%, var(--rtb-muted)); }
 /* The list keeps most of the height, however many there are. */
-.pins-rows { display: flex; flex-direction: column; gap: 2px; max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; }
+.pins-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 30vh;
+  padding: 2px 3px 4px;
+  margin: -2px -3px -4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .block-title { padding: 0 2px; font-size: 10.5px; font-weight: 600; color: var(--rtb-muted-strong); font-variant-numeric: tabular-nums; }
 .block-title b { margin-left: 2px; font-weight: 500; color: var(--rtb-muted); }
-.p-pin { flex: 0 0 28px; display: flex; align-items: center; gap: 2px; padding: 0 2px; border-radius: 8px; transition: background .12s ease; }
-.p-pin:hover { background: color-mix(in srgb, var(--rtb-fg) 7%, transparent); }
+.p-pin { flex: 0 0 28px; display: flex; align-items: center; gap: 2px; padding: 0 2px; border-radius: 8px; transition: background .12s ease, transform .14s ease, box-shadow .14s ease; }
+.p-pin:hover {
+  background: color-mix(in srgb, var(--rtb-fg) 7%, transparent);
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, #0f172a 7%, transparent),
+    0 4px 10px -5px color-mix(in srgb, #0f172a 18%, transparent);
+}
+html[data-theme="dark"] .p-pin:hover {
+  box-shadow:
+    0 1px 2px color-mix(in srgb, #000 32%, transparent),
+    0 5px 12px -5px color-mix(in srgb, #000 50%, transparent);
+}
 /* All of them look alike, as they are chosen by the user; only the dot takes the colour of the status, so
    that a change is noticed. What is still going on has a halo. */
 .pin-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--rtb-muted) 55%, transparent); }
@@ -448,9 +517,20 @@ html[data-theme="dark"] .range-tab.is-active {
   border-radius: 8px;
   position: relative;
   min-width: 0;
-  transition: background .12s ease;
+  transition: background .12s ease, transform .14s ease, box-shadow .14s ease;
 }
-.node > .row:hover { background: color-mix(in srgb, var(--rtb-fg) 8%, transparent); }
+.node:not(.kind-section) > .row:hover {
+  background: color-mix(in srgb, var(--rtb-fg) 8%, transparent);
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, #0f172a 7%, transparent),
+    0 4px 10px -5px color-mix(in srgb, #0f172a 18%, transparent);
+}
+html[data-theme="dark"] .node:not(.kind-section) > .row:hover {
+  box-shadow:
+    0 1px 2px color-mix(in srgb, #000 32%, transparent),
+    0 5px 12px -5px color-mix(in srgb, #000 50%, transparent);
+}
 /* Waiting tasks keep the same row surface as every other task. */
 .node > .row.is-wait { padding-block: 5px; border: solid transparent; border-width: 1px 0; background-clip: padding-box; }
 .row.flash { animation: rowflash .95s ease-out; }
@@ -682,8 +762,54 @@ html[data-theme="dark"] .ico.avatar, html[data-theme="dark"] .ico.ico-session, h
 .node.kind-section > .row.is-static:hover { background: none; }
 .node.kind-section > .row .name { font-size: 11.5px; font-weight: 650; color: var(--rtb-muted-strong); }
 .section-count { margin-left: 6px; font-weight: 500; font-variant-numeric: tabular-nums; }
-/* Recent status board swimlanes */
-.status-section { margin-bottom: 2px; }
+/* Recent status board swimlanes: status groups are flat tinted cards that lift on hover. */
+.status-section {
+  margin-bottom: 6px;
+  padding: 2px 4px 4px;
+  border: 1px solid color-mix(in srgb, var(--rtb-fg) 9%, var(--rtb-border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--rtb-fg) 2.5%, var(--rtb-card));
+  transition: transform .16s ease, box-shadow .16s ease;
+  box-shadow: none;
+}
+.status-section:not(.is-empty):hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 2px 4px color-mix(in srgb, #0f172a 8%, transparent),
+    0 12px 26px -10px color-mix(in srgb, #0f172a 24%, transparent);
+}
+html[data-theme="dark"] .status-section:not(.is-empty):hover {
+  box-shadow:
+    0 2px 4px color-mix(in srgb, #000 34%, transparent),
+    0 12px 28px -10px color-mix(in srgb, #000 58%, transparent);
+}
+.status-section.is-empty {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--rtb-fg) 11%, transparent);
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+}
+.status-section.s-waiting:not(.is-empty) {
+  border-color: color-mix(in srgb, var(--rtb-wait) 36%, var(--rtb-border));
+  background: color-mix(in srgb, var(--rtb-wait) 5%, var(--rtb-card));
+}
+.status-section.s-working:not(.is-empty) {
+  border-color: color-mix(in srgb, var(--rtb-run) 30%, var(--rtb-border));
+  background: color-mix(in srgb, var(--rtb-run) 4%, var(--rtb-card));
+}
+.status-section.s-waiting_external:not(.is-empty) {
+  border-color: color-mix(in srgb, var(--rtb-muted) 40%, var(--rtb-border));
+  background: color-mix(in srgb, var(--rtb-fg) 2.5%, var(--rtb-card));
+}
+.status-section.s-done:not(.is-empty) {
+  border-color: color-mix(in srgb, var(--rtb-muted) 24%, var(--rtb-border));
+  background: color-mix(in srgb, var(--rtb-fg) 1.5%, var(--rtb-card));
+}
+.status-section:not(.is-empty) > .status-section-head {
+  border-bottom: 1px solid color-mix(in srgb, var(--rtb-fg) 7%, transparent);
+  border-radius: 8px 8px 0 0;
+}
 .status-section-head { gap: 6px; padding: 5px 6px 5px 4px; }
 .sec-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; }
 .sec-dot.waiting { background: var(--rtb-wait); box-shadow: 0 0 0 3px color-mix(in srgb, var(--rtb-wait) 20%, transparent); }
@@ -736,15 +862,12 @@ html[data-theme="dark"] .ico.avatar, html[data-theme="dark"] .ico.ico-session, h
 }
 .sec-more:focus-visible, .sec-empty-link:focus-visible { outline: 1px solid var(--rtb-run); outline-offset: 1px; }
 .sec-body {
-  padding-left: 10px;
-  margin: 2px 0 0 10px;
-  border-left: 1.5px solid color-mix(in srgb, var(--rtb-fg) 8%, transparent);
+  margin: 2px 0 0;
+  padding-left: 0;
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
-.status-section.s-waiting:not(.is-empty) .sec-body { border-left-color: color-mix(in srgb, var(--rtb-wait) 34%, transparent); }
-.status-section.s-working:not(.is-empty) .sec-body { border-left-color: color-mix(in srgb, var(--rtb-run) 32%, transparent); }
 .sec-empty-row {
   padding: 2px 6px 5px 24px;
   font-size: 11px;
@@ -795,6 +918,14 @@ html[data-theme="dark"] .ico.avatar, html[data-theme="dark"] .ico.ico-session, h
   vertical-align: 1px;
   background: color-mix(in srgb, var(--rtb-wait) 18%, transparent);
   color: var(--rtb-wait-text);
+}
+.promoted-tag.variant-subagent {
+  background: color-mix(in srgb, var(--rtb-run) 14%, transparent);
+  color: color-mix(in srgb, var(--rtb-run) 78%, var(--rtb-fg));
+}
+.promoted-tag.variant-command {
+  background: color-mix(in srgb, var(--rtb-type-worker) 13%, transparent);
+  color: color-mix(in srgb, var(--rtb-type-worker) 78%, var(--rtb-fg));
 }
 .new-dot {
   display: inline-block;

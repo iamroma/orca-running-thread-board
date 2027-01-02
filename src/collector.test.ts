@@ -63,7 +63,13 @@ test('collector normalizes bots/chats/agents/workers and attaches dual lineage',
       taskId: 'task_qa',
       runId: 'run_qa',
       resource: { worktreeId: 'wt-qa-1', terminalHandle: 'term_ctx_qa', endpointIncarnation: 'structured:assignee-qa' },
-      projection: { provider: { id: 'claude', model: 'sonnet' }, stage: { activity: 'working' }, outcome: 'in_progress', liveness: { verdict: 'live' } },
+      projection: {
+        provider: { id: 'claude', model: 'sonnet' }, stage: {
+          activity: 'working',
+          backgroundWait: { since: 1798858769185, commands: ['sleep 99', 'npm run build'] },
+        },
+        outcome: 'in_progress', liveness: { verdict: 'live' },
+      },
     }),
   ]
   const dispatches = {
@@ -129,6 +135,11 @@ test('collector normalizes bots/chats/agents/workers and attaches dual lineage',
   assert.ok(d1)
   assert.equal(d1.name, '实现插件')
   assert.equal(d1.agentLabel, 'pi · gpt-5')
+  const qaWorker = observation.workers.find((worker) => worker.dispatchId === 'ctx_qa')
+  assert.deepEqual(qaWorker?.backgroundCommands, [
+    { command: 'sleep 99', since: 1798858769185 },
+    { command: 'npm run build', since: 1798858769185 },
+  ])
   assert.equal(d1.creatorSessionId, 'chat-task-dev')
   assert.equal(d1.assigneeSessionId, 'assignee-1')
   assert.equal(d1.worktreeId, 'wt-dev-1')

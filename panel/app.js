@@ -227,11 +227,12 @@ function findNode(id) {
   return (state.snapshot.pinned || []).find((node) => node.id === id) || null
 }
 
-/** Time windows for the overview status board (default all). */
+/** Time windows for the overview status board (default all); tabs follow this order. */
 const RANGES = {
-  all: { ms: Infinity, get short() { return tr('全部', 'All') }, get label() { return tr('全部', 'All') }, get phrase() { return tr('全部', 'all') } },
-  '24h': { ms: 24 * 3_600_000, short: '24h', get label() { return tr('24 小时', '24 hours') }, get phrase() { return tr('最近 24 小时', 'in the last 24 hours') } },
   '1h': { ms: 3_600_000, short: '1h', get label() { return tr('1 小时', '1 hour') }, get phrase() { return tr('最近 1 小时', 'in the last hour') } },
+  '12h': { ms: 12 * 3_600_000, short: '12h', get label() { return tr('12 小时', '12 hours') }, get phrase() { return tr('最近 12 小时', 'in the last 12 hours') } },
+  '24h': { ms: 24 * 3_600_000, short: '24h', get label() { return tr('24 小时', '24 hours') }, get phrase() { return tr('最近 24 小时', 'in the last 24 hours') } },
+  all: { ms: Infinity, get short() { return tr('全部', 'All') }, get label() { return tr('全部', 'All') }, get phrase() { return tr('全部', 'all') } },
 }
 
 const RECENT_SECTION_SPECS = [
@@ -493,7 +494,7 @@ function recentSections(search = currentSearch(), now = Date.now()) {
       fullCount: hasOverflow ? fullTabCount(spec.status, stats) : 0,
     }
   })
-  return searching ? sections.filter((section) => section.children.length > 0) : sections
+  return sections.filter((section) => section.children.length > 0)
 }
 
 /** The waiting list: the latest wait leads, with 1 day first, then 1–3 days, then over 3 days. */
@@ -620,7 +621,10 @@ function isCollapsed(node) {
   if (!hasOwnFolds()) return state.collapsed.has(node.id)
   if (node.kind === 'section' && (!node.children || node.children.length === 0)) return false
   // A session listed only for a Worker inside it opens, or the match would stay out of sight.
-  const byDefault = (node.unit === true && node.hit !== false) || node.folded === true
+  // 总览看板默认展开所有分区、会话 Worker、子智能体与后台命令，用户手动折叠的才收起。
+  const byDefault = state.filter === 'recent'
+    ? false
+    : (node.unit === true && node.hit !== false) || node.folded === true
   return byDefault !== state.listToggled.has(node.id)
 }
 
@@ -749,7 +753,10 @@ function icon(node, asButton = false) {
     else glyph = SVG.folder
   }
   else if (node.kind === 'session') { cls = 'ico-session'; glyph = agentIconHtml(node) || SVG.chat }
-  else if (node.kind === 'worker') { cls = 'ico-worker'; glyph = agentIconHtml(node) || SVG.term }
+  else if (node.kind === 'worker') {
+    cls = 'ico-worker'
+    glyph = node.variant === 'command' ? SVG.term : (agentIconHtml(node) || SVG.term)
+  }
   if (node.status === 'done' && (node.kind === 'session' || node.kind === 'worker')) cls += ' is-muted'
   glyph += badgeHtml(node)
   if (node.kind === 'bot' && canView(node)) {
@@ -996,7 +1003,9 @@ function nodeHtml(node) {
     ? `<div class="children" role="group">${kids.map(nodeHtml).join('')}</div>`
     : ''
   const itemsHtml = waitItemsHtml(node)
-  const promotedHtml = node.promoted ? `<span class="promoted-tag">${tr('子 Worker', 'Sub-worker')}</span>` : ''
+  const promotedHtml = (node.promoted ? `<span class="promoted-tag">${tr('子 Worker', 'Sub-worker')}</span>` : '')
+    + (node.variant === 'subagent' ? `<span class="promoted-tag variant-subagent">${tr('子智能体', 'Subagent')}</span>` : '')
+    + (node.variant === 'command' ? `<span class="promoted-tag variant-command">${tr('后台命令', 'Background command')}</span>` : '')
 
   return `<div class="${nodeCls}" data-id="${esc(node.id)}"${aria}>` +
     `<div class="${rowCls}" data-row="${esc(node.id)}" tabindex="0">` +
@@ -1055,7 +1064,7 @@ function doneBarHtml() {
   return `<div class="p-done"><span title="${title}">${tr(`共 ${doneUnits().length} 条`, `${doneUnits().length} in total`)}</span><span class="p-spacer"></span>${unread}${seenAll}</div>`
 }
 
-/** Compact 3-step window switcher (全部 / 24h / 1h) for the overview status board. */
+/** Compact 4-step window switcher (1h / 12h / 24h / 全部) for the overview status board. */
 function rangeHtml() {
   if (state.filter !== 'recent') return ''
   const label = tr('时间范围筛选', 'Time window')
@@ -1808,7 +1817,7 @@ async function toggleTheme() {
   }
 }
 
-/** Map legacy stored range keys to the new overview windows (all / 24h / 1h). */
+/** Map legacy stored range keys to the current overview windows (1h / 12h / 24h / all). */
 function normalizeRange(value) {
   if (value === 'hour') return '1h'
   return Object.hasOwn(RANGES, value) ? value : null

@@ -467,6 +467,87 @@ test('board.get attaches configured Orca project icons to project group rows', a
   }
 })
 
+test('board.get attaches antigravity subagents and background commands under their session', async () => {
+  const now = 6_900_000
+  const observation = makeObservation({
+    bots: [],
+    sessions: [observedSession('sess-agy', {
+      botId: null, botName: null, agent: 'antigravity', model: 'gemini-4-neon', effort: 'high',
+      status: 'working', workspace: 'ws', worktreeId: 'wt-agy',
+    })],
+  })
+  const service = createBoardService({
+    orca: fakeOrca(fakeStorage()),
+    collector: scriptedCollector([observation]),
+    childTasks: {
+      async read() {
+        return [
+          {
+            id: 'sub-1', parentSessionId: 'sess-agy', variant: 'subagent', name: 'Data Sync Auditor',
+            status: 'working', startedAt: now - 10_000, finishedAt: null,
+          },
+          {
+            id: 'conv/task-1', parentSessionId: 'sess-agy', parentTaskId: 'sub-1', variant: 'command', name: 'sleep 10',
+            status: 'working', startedAt: now - 5_000, finishedAt: null,
+          },
+        ]
+      },
+    },
+    now: () => now,
+    ttlMs: 0,
+    log: () => {},
+  })
+  try {
+    const answer = await service.get()
+    assert.equal(answer.ok, true)
+    const session = answer.snapshot.roots.flatMap((root) => root.children).find((node) => node.id === 'session:sess-agy')
+    const children = session?.children ?? []
+    assert.deepEqual(children.map((node) => [node.kind, node.variant, node.name, node.status]), [
+      ['worker', 'subagent', 'Data Sync Auditor', 'working'],
+    ])
+    assert.equal(children[0].agent, 'antigravity · gemini-4-neon · high')
+    assert.deepEqual(children[0].children.map((node) => [node.kind, node.variant, node.name, node.status]), [
+      ['worker', 'command', 'sleep 10', 'working'],
+    ])
+  } finally {
+    service.dispose()
+  }
+})
+
+test('board.get shows a worker running background commands as child command rows', async () => {
+  const now = 6_950_000
+  const observation = makeObservation({
+    bots: [observedBot()],
+    sessions: [observedSession('sess-w', { status: 'working', botName: '开发工程师' })],
+    workers: [observedWorker('w1', {
+      status: 'working', creatorSessionId: 'sess-w',
+      backgroundCommands: [{ command: 'sleep 99', since: now - 2_000 }],
+    })],
+  })
+  const service = createBoardService({
+    orca: fakeOrca(fakeStorage()),
+    collector: scriptedCollector([observation]),
+    childTasks: { async read() { return [] } },
+    now: () => now,
+    ttlMs: 0,
+    log: () => {},
+  })
+  try {
+    const answer = await service.get()
+    const nodes: any[] = []
+    const visit = (node: any) => { nodes.push(node); for (const child of node.children || []) visit(child) }
+    for (const root of answer.snapshot.roots) visit(root)
+    const worker = nodes.find((node) => node.id === 'worker:w1')
+    assert.ok(worker)
+    assert.deepEqual(worker.children.map((node: any) => [node.kind, node.variant, node.name, node.status]), [
+      ['worker', 'command', 'sleep 99', 'working'],
+    ])
+    assert.equal(worker.children[0].startedAt, now - 2_000)
+  } finally {
+    service.dispose()
+  }
+})
+
 test('board.view falls back to workspace and returns errors instead of throwing', async () => {
   const now = 7_000_000
   const storage = fakeStorage()

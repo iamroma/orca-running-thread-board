@@ -8,7 +8,7 @@ import {
   workerIsActive,
   type JsonObject,
 } from './orca-values.ts'
-import type { ProjectIcon, WaitItemInfo, WaitItemTarget } from './protocol.ts'
+import type { ProjectIcon, WaitItemInfo, WaitItemTarget, WorkerVariant } from './protocol.ts'
 import {
   createSessionModelReader,
   type SessionModelInfo,
@@ -98,6 +98,11 @@ export type ObservedSession = {
   isDirect: boolean
 }
 
+export type WorkerBackgroundCommand = {
+  command: string
+  since: number | null
+}
+
 export type ObservedWorker = {
   /** When its agent last did something, as far as Orca lists that agent. */
   activityAt?: number | null
@@ -107,6 +112,10 @@ export type ObservedWorker = {
   name: string
   title: string | null
   agentLabel: string
+  /** Provider-internal child work (subagent or background command), when synthesized locally. */
+  variant?: WorkerVariant | null
+  /** Running background commands reported by Orca in projection.stage.backgroundWait. */
+  backgroundCommands?: WorkerBackgroundCommand[]
   status: 'working' | 'waiting' | 'queued' | 'done'
   waitNote: string | null
   startedAt: number | null
@@ -747,6 +756,11 @@ export function buildObservation(input: ObservationInput): Observation {
       ? `${str(worktree?.displayName)} · ${shortId(dispatchId)}`
       : (taskId ?? dispatchId)
     const name = taskTitle ?? fallbackName
+    const backgroundWait = raw?.projection?.stage?.backgroundWait
+    const backgroundWaitCommands = Array.isArray(backgroundWait?.commands)
+      ? backgroundWait.commands.map((command) => str(command)).filter((command): command is string => Boolean(command))
+      : []
+    const backgroundWaitSince = parseDispatchTime(backgroundWait?.since)
     workers.push({
       dispatchId,
       taskId,
@@ -754,6 +768,9 @@ export function buildObservation(input: ObservationInput): Observation {
       name,
       title: taskTitle,
       agentLabel: workerAgentLabel(raw, assigneeAgent),
+      ...(backgroundWaitCommands.length > 0
+        ? { backgroundCommands: backgroundWaitCommands.map((command) => ({ command, since: backgroundWaitSince })) }
+        : {}),
       status,
       waitNote,
       startedAt,

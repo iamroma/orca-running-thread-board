@@ -7,9 +7,10 @@ import {
   type Board,
 } from './board.ts'
 import type { Collector } from './collector.ts'
-import { createLiveCollector } from './collector.ts'
+import { createLiveCollector, agentModelLabel } from './collector.ts'
 import { createBotAvatarStore, type BotAvatarStore } from './bot-avatars.ts'
 import { createProjectIconStore, type ProjectIconStore } from './project-icons.ts'
+import { createProviderChildTaskReader, type ProviderChildTaskReader } from './provider-child-tasks.ts'
 import { WORKER_CACHE_KEY } from './worker-history.ts'
 import {
   createOrcaCliClient,
@@ -54,6 +55,7 @@ export type BoardServiceOptions = {
   opener?: BoardOpener
   botAvatars?: BotAvatarStore
   projectIcons?: ProjectIconStore
+  childTasks?: ProviderChildTaskReader
   cli?: OrcaCli
   now?: () => number
   ttlMs?: number
@@ -146,6 +148,7 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
   const opener: BoardOpener = options.opener ?? cli
   const botAvatars = options.botAvatars ?? createBotAvatarStore({ log })
   const projectIcons = options.projectIcons ?? createProjectIconStore({ log })
+  const childTasks = options.childTasks ?? createProviderChildTaskReader({ log })
 
   const memory = createBoardMemory()
   let board: Board = { nodes: {}, pinned: {}, missing: [] }
@@ -176,6 +179,76 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
         }
       } catch {
         // Avatars and project icons are decorative; the board still works without them.
+      }
+      try {
+        const sessions = new Map(
+          [...observation.sessions, ...Object.values(observation.sessionMeta)]
+            .map((session) => [session.orcaSessionId, session]),
+        )
+        const tasks = await childTasks.read([...sessions.keys()])
+        const known = new Set(observation.workers.map((worker) => worker.dispatchId))
+        for (const task of tasks) {
+          const session = sessions.get(task.parentSessionId)
+          if (!session) continue
+          const dispatchId = `${task.variant}:${task.parentSessionId}:${task.id}`
+          if (known.has(dispatchId)) continue
+          known.add(dispatchId)
+          const agentLabel = agentModelLabel(session.agent, session.model, session.effort)
+            ?? session.agent ?? 'agent'
+          observation.workers.push({
+            dispatchId,
+            taskId: null,
+            runId: null,
+            name: task.name,
+            title: task.name,
+            agentLabel,
+            variant: task.variant,
+            status: task.status,
+            waitNote: null,
+            startedAt: task.startedAt,
+            activityAt: task.startedAt,
+            finishedAt: task.finishedAt,
+            createdAt: task.startedAt,
+            worktreeId: null,
+            terminalId: null,
+            creatorSessionId: task.parentSessionId,
+            creatorDispatchId: task.parentTaskId
+              ? `subagent:${task.parentSessionId}:${task.parentTaskId}`
+              : null,
+            assigneeSessionId: null,
+          })
+        }
+      } catch {
+        // Provider-internal child work is additional detail; never break the board when it cannot be read.
+      }
+      try {
+        const withCommands = observation.workers.filter((worker) => (worker.backgroundCommands?.length ?? 0) > 0)
+        for (const worker of withCommands) {
+          worker.backgroundCommands!.forEach((item, index) => {
+            observation.workers.push({
+              dispatchId: `command:${worker.dispatchId}:${index}`,
+              taskId: null,
+              runId: null,
+              name: item.command,
+              title: item.command,
+              agentLabel: worker.agentLabel,
+              variant: 'command',
+              status: 'working',
+              waitNote: null,
+              startedAt: item.since,
+              activityAt: item.since,
+              finishedAt: null,
+              createdAt: item.since,
+              worktreeId: null,
+              terminalId: null,
+              creatorSessionId: worker.creatorSessionId ?? null,
+              creatorDispatchId: worker.dispatchId,
+              assigneeSessionId: null,
+            })
+          })
+        }
+      } catch {
+        // Background command detail is additional; never break the board.
       }
       const at = now()
       board = buildBoard(observation, at, memory)
@@ -431,6 +504,7 @@ export function createBoardService(options: BoardServiceOptions): BoardService {
       disposed = true
       botAvatars.close?.()
       projectIcons.close?.()
+      childTasks.close?.()
     },
   }
 }
